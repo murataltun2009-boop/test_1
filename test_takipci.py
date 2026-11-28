@@ -1,21 +1,23 @@
 # -*- coding: utf-8 -*-
-"""TAKİPÇİ — PEMBE (HULL 9) çizgi sıralaması testi (2026-11-25).
+"""TAKİPÇİ — MAVİ (EMA50) / PEMBE (HULL9) çizgi kuralı testi (2026-11-29).
 
 Kullanıcı kuralı (5 dk, 4 çizgi — EMA200/SMA200 kullanılmaz):
   * Çizgiler: PEMBE=HULL9, MAVİ=EMA50, YEŞİL=VWMA20, TURUNCU=EMA20.
-  * SHORT: PEMBE, EMA50 + VWMA20 + EMA20 ÜÇÜNÜN DE ALTINDA iken aç/koru.
-  * SHORT KAPAT: PEMBE dipten yükselip EMA20/VWMA20'den YAKIN olanına
-    değince kapat (min(EMA20, VWMA20)).
-  * LONG: PEMBE, üçünün de ÜSTÜNDE iken aç/koru.
-  * LONG KAPAT: PEMBE tepeden dönüp EMA20/VWMA20'den YAKIN olanına değince
-    kapat (max(EMA20, VWMA20)).
-  * NÖTR: PEMBE üçlünün dışında değilken bekle.
+  * SHORT: MAVİ dört çizginin de ÜSTÜNDE (mavi en üstte) olduğu sürece
+    açık kalır.
+  * LONG: PEMBE MAVİ'nin ÜSTÜNE çıkınca VEYA PEMBE YEŞİL + TURUNCU'nun
+    üstüne çıkınca açılır.
+  * İki kuraldan hangisi geçerliyse mevcut pozisyon kapatılıp ona geçilir;
+    ikisi birlikte sağlanırsa LONG önceliklidir.
+  * İkisi de yoksa NÖTR (nakitte bekle).
   * Varyantlar: takipci (iki yön), takipci_long, takipci_short.
   * Zarar freni: net zarar 5$ (varsayılan) -> kapanır; sonrası "Min.
     bekleme" kadar yeni giriş yok (0 = bekleme yok).
-  * Kâr bankası: açık kâr eşiğe ulaşınca kapanır, kâr cüzdana yazılır ve
-    YENİ pozisyon beklenir (aynı yönde anında yeniden girilmez).
+  * Kâr bankası: açık kâr eşiğe ulaşınca kapanır, NET kârın tamamı
+    cüzdana yazılır ve aynı yönde, aynı ana para × kaldıraç notional ile
+    ANINDA yeniden açılır.
   * Koruyucu stop TAKİPÇİ'de kapalıdır.
+  * Tüm aç/kapa LIMIT (maker).
 
 Çalıştırma:
     python test_takipci.py
@@ -72,13 +74,12 @@ def trader(mode="takipci"):
 
 # Hazır dizilimler (fiyat ~100):
 #   (TURUNCU, MAVI, PEMBE, YESIL)
-RS = (101.0, 104.0, 98.0, 100.0)      # PEMBE en altta -> SHORT
-RS_KAL = (101.0, 104.0, 98.5, 100.0)  # hala en altta -> SAT
-RS_KAPAT = (101.0, 104.0, 100.0, 100.0)  # PEMBE min(101,100)=100 -> kapat
-RL = (99.0, 97.0, 104.0, 100.0)       # PEMBE en ustte -> LONG
-RL_KAL = (99.0, 97.0, 100.5, 100.0)   # hala en ustte -> AL
-RL_KAPAT = (99.0, 97.0, 100.0, 100.0)  # PEMBE max(99,100)=100 -> kapat
-RN = (101.0, 104.0, 102.0, 100.0)     # PEMBE arada -> NOTR
+RS = (101.0, 104.0, 98.0, 100.0)       # MAVI en ustte -> SHORT
+RS_KAL = (101.0, 104.0, 99.5, 100.0)   # MAVI hala en ustte -> SAT
+R_CROSS = (101.0, 104.0, 102.0, 100.0)  # PEMBE yesil+turuncu ustunde -> LONG
+RL = (99.0, 97.0, 104.0, 100.0)        # PEMBE MAVI'nin ustunde -> LONG
+RL_KAL = (99.0, 97.0, 100.5, 100.0)    # PEMBE hala MAVI'nin ustunde -> AL
+RNEUT = (101.0, 100.0, 98.0, 100.0)    # MAVI en ustte degil, PEMBE de degil -> NOTR
 
 # ==================================================================
 print("1) Mod ailesi ve cizgi eslemesi")
@@ -104,45 +105,38 @@ kontrol("1.8 yon eslemesi",
         and takipci.side_for_mode("takipci") is None)
 
 # ==================================================================
-print("2) SHORT: PEMBE ucunun de altinda -> ac/koru; EMA20/VWMA20'ye değince kapat")
-seri = takipci.series(ma([RS, RS_KAL, RS_KAPAT]))
+print("2) SHORT: MAVI en ustte -> ac/koru; kural bozulunca kapat/gecis")
+seri = takipci.series(ma([RS, RS_KAL]))
 kontrol("2.1 giris SAT", seri[0] == "SAT")
-kontrol("2.2 pozisyonda kal (SAT)", seri[1] == "SAT")
-kontrol("2.3 PEMBE EMA20/VWMA20'ye degdi -> SAT-KAPAT",
-        seri[2] == "SAT-KAPAT")
+kontrol("2.2 MAVI en ustte kaldikca SAT", seri[1] == "SAT")
 
-# EMA50'nin altinda ama EMA20'nin ustunde: giris YOK.
-seri = takipci.series(ma([(101.0, 97.0, 98.0, 100.0)]))
-kontrol("2.4 ucunun de altinda degilse SHORT acilmaz",
-        seri[0] == "NÖTR")
+# MAVI en ustte degil, PEMBE de yesil+turuncu ustunde degil -> NOTR kapatir.
+seri = takipci.series(ma([RS, RNEUT]))
+kontrol("2.3 MAVI en ustten inince SAT-KAPAT", seri[1] == "SAT-KAPAT")
 
-# Cikis icin YAKIN cizgi: EMA20 (101) > VWMA20 (100) iken esik 100.
-seri = takipci.series(ma([RS, (101.0, 104.0, 99.5, 100.0)]))
-kontrol("2.5 min(EMA20,VWMA20)=VWMA20 altinda -> SAT kalir",
-        seri[1] == "SAT")
-
-# ==================================================================
-print("3) LONG: PEMBE ucunun de ustunde -> ac/koru; EMA20/VWMA20'ye değince kapat")
-seri = takipci.series(ma([RL, RL_KAL, RL_KAPAT]))
-kontrol("3.1 giris AL", seri[0] == "AL")
-kontrol("3.2 pozisyonda kal (AL)", seri[1] == "AL")
-kontrol("3.3 PEMBE EMA20/VWMA20'ye degdi -> AL-KAPAT",
-        seri[2] == "AL-KAPAT")
-
-# EMA20'nin ustunde ama EMA50'nin altinda: giris YOK.
-seri = takipci.series(ma([(99.0, 105.0, 104.0, 100.0)]))
-kontrol("3.4 ucunun de ustunde degilse LONG acilmaz",
-        seri[0] == "NÖTR")
-
-# Cikis icin YAKIN cizgi: EMA20 (99) < VWMA20 (100) iken esik 100.
-seri = takipci.series(ma([RL, (99.0, 97.0, 100.5, 100.0)]))
-kontrol("3.5 max(EMA20,VWMA20)=VWMA20 ustunde -> AL kalir",
+# PEMBE yesil+turuncu ustune cikinca LONG'a gecis (MAVI hala en ustte).
+seri = takipci.series(ma([RS, R_CROSS]))
+kontrol("2.4 PEMBE yesil+turuncu ustune cikinca LONG'a gecis",
         seri[1] == "AL")
 
 # ==================================================================
+print("3) LONG: PEMBE MAVI'nin ustunde -> ac/koru; kural bozulunca gecis")
+seri = takipci.series(ma([RL, RL_KAL]))
+kontrol("3.1 giris AL", seri[0] == "AL")
+kontrol("3.2 PEMBE MAVI'nin ustunde kaldikca AL", seri[1] == "AL")
+
+# PEMBE MAVI'nin altina inip MAVI en uste gecince SHORT'a gecis.
+seri = takipci.series(ma([RL, RS]))
+kontrol("3.3 MAVI en uste gecince SAT'a gecis", seri[1] == "SAT")
+
+# PEMBE MAVI'nin altinda, MAVI de en ustte degil -> AL-KAPAT.
+seri = takipci.series(ma([RL, RNEUT]))
+kontrol("3.4 kural bitince AL-KAPAT", seri[1] == "AL-KAPAT")
+
+# ==================================================================
 print("4) NOTR ve varyantlar")
-seri = takipci.series(ma([RN]))
-kontrol("4.1 PEMBE arada -> NOTR", seri[0] == "NÖTR")
+seri = takipci.series(ma([RNEUT]))
+kontrol("4.1 iki kural da yok -> NOTR", seri[0] == "NÖTR")
 seri = takipci.series(ma([(100.0, 100.0, 100.0, 100.0)]))
 kontrol("4.2 tam cakisma -> NOTR", seri[0] == "NÖTR")
 
@@ -155,9 +149,15 @@ kontrol("4.5 takipci_long LONG diziliminde AL", seri[0] == "AL")
 seri = takipci.series(ma([RS]), side=-1)
 kontrol("4.6 takipci_short SHORT diziliminde SAT", seri[0] == "SAT")
 
-# Iki yon: once SHORT, kapanista sonra LONG ancak bir sonraki barda acilir.
-seri = takipci.series(ma([RS, RS_KAPAT, RL]))
-kontrol("4.7 iki yon: SAT -> SAT-KAPAT -> AL",
+# Iki yon: dogrudan karsi yone gecis.
+seri = takipci.series(ma([RS, RL]))
+kontrol("4.7 iki yon: SAT -> AL (dogrudan gecis)",
+        seri == ["SAT", "AL"])
+seri = takipci.series(ma([RL, RS]))
+kontrol("4.8 iki yon: AL -> SAT (dogrudan gecis)",
+        seri == ["AL", "SAT"])
+seri = takipci.series(ma([RS, RNEUT, RL]))
+kontrol("4.9 iki yon: SAT -> SAT-KAPAT -> AL",
         seri == ["SAT", "SAT-KAPAT", "AL"])
 
 # ==================================================================
@@ -181,6 +181,14 @@ kontrol("5.5 yalniz-LONG varyanti SHORT acmaz", p.position is None)
 p = trader("takipci_short")
 p._algograf(100.0, "5m", "AL")
 kontrol("5.6 yalniz-SHORT varyanti LONG acmaz", p.position is None)
+
+# Dogrudan yon degisimi: LONG acikken SAT -> kapat + SHORT ac.
+p = trader("takipci")
+p._algograf(100.0, "5m", "AL")
+p._algograf(100.0, "5m", "SAT")
+kontrol("5.7 SAT gelince LONG kapanip SHORT acilir",
+        p.position is not None and p.position.side == SHORT
+        and len(p.trades) == 1)
 
 # ==================================================================
 print("6) Zarar freni (varsayilan -5$) ve Min. bekleme")
@@ -207,24 +215,22 @@ kontrol("6.5 Min. bekleme 3 -> yeni giris engellendi",
         and p._algo_loss_pause_until > p._algo_simdi_ms())
 
 # ==================================================================
-print("7) Kâr bankasi: kapat, cuzdana yaz, YENI pozisyon bekle")
+print("7) Kâr bankasi: kapat, NET kâri cüzdana yaz, AYNI yonde yeniden ac")
 p = trader("takipci")
 p.algo_bank_usd = 10.0
 p.min_hold_bars = 0
 p._algograf(100.0, "5m", "AL")
 bakiye0 = p.balance
 p._algograf(100.25, "5m", "AL", None, 100.30)
-kontrol("7.1 esik -> pozisyon kapandi",
-        p.position is None and len(p.trades) == 1)
-kontrol("7.2 kar cuzdana yazildi",
+kontrol("7.1 esik -> pozisyon kapanip AYNI yonde yeniden acildi",
+        p.position is not None and p.position.side == LONG
+        and len(p.trades) == 1)
+kontrol("7.2 net kar cüzdana yazildi",
         p.banked_profit > 0.0 and p.balance > bakiye0)
-p._algograf(100.30, "5m", "AL")
-kontrol("7.3 ayni yonde aninda yeniden GIRMEZ",
-        p.position is None and len(p.trades) == 1)
-p._algograf(100.30, "5m", "NÖTR")
-p._algograf(100.30, "5m", "AL")
-kontrol("7.4 kural sifirlaninca yeni pozisyon acilir",
-        p.position is not None)
+kontrol("7.3 yeniden giris ana para x kaldiraç notional (4000)",
+        abs(p.position.notional - 4000.0) < 1e-6)
+kontrol("7.4 yeni esik taze algo_bank_usd",
+        abs(p.position.bank_next_usd - 10.0) < 1e-9)
 
 # ==================================================================
 print("8) Kural kapanisi ve Min. bekleme")

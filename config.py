@@ -327,6 +327,30 @@ PAPER_ALGOGRAF_LOSS_USD = 5.0
 PAPER_ALGOGRAF_LOSS_PAUSE_MS = 60000
 PAPER_TAKIPCI_TOUCH = 0.0
 
+# --- Eksik kalan uretim sabitleri (2026-11-29 geri yuklendi) ----------
+# config.py yeniden yazilirken bu degerler dusmustu; paper.py / service.py
+# bunlari DOGRUDAN okudugu icin eksikken canli akis ve testler hata veriyordu.
+LOG_MAX_LINES = 2000             # log ekraninda tutulan azami satir
+PAPER_MAKER_RATE = 0.0002        # Binance Futures maker (%0,02)
+PAPER_BOTTOM_POS = 0.12          # %12 alti = "en taban"
+PAPER_TOP_POS = 0.88             # %88 ustu = "zirve / dusus basligi"
+PAPER_PULLBACK = 0.005           # zirveden en az %0,5 geri cekilme
+PAPER_RECLAIM_TTL_BARS = 12
+PAPER_STATE_LOG_SEC = 300
+PAPER_OSC_BASE_THRESHOLD = 0.25  # AL/SAT esigi (osc_only)
+PAPER_OSC_STRONG_THRESHOLD = 0.40  # GUCLU AL/SAT esigi (osc_only)
+PAPER_BASE_THRESHOLD = BASE_THRESHOLD
+PAPER_STRONG_THRESHOLD = STRONG_THRESHOLD
+# Skor modlari duzeltme kapilari (varsayilan: acik).
+PAPER_CORR_ON = True
+PAPER_CORR_ARM_ON = True         # azap-degirmeni engeli (ters sinyal gerek)
+PAPER_CORR_STRONG_ONLY = True    # zayif AL/SAT giris acmaz (NOTR olur)
+PAPER_CORR_STRONG_FIRST = True   # zayif-yazimi ARM gate ONCESI uygula
+# TIK2 zamanlama sabitleri.
+PAPER_TK2_ENTRY_OFFSET = 0.0     # TIK2: sinyal barinin kapanisinda gir (0 = market)
+PAPER_TK2_AFTER_SEC = 0          # TIK2: ac/kapa sonrasi bekleme YOK
+PAPER_TK2_MIN_HOLD = 0
+
 # Service/Service config
 ANALYSIS_INTERVAL = 15
 CHART_HEADROOM = 0.8

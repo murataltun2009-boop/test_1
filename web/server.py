@@ -552,7 +552,7 @@ def create_app(service: MarketService, store: SignalStore,
                 f"· koruyucu stop "
                 f"%{paper.algo_sl*100:.2f} (acil çıkış) · tüm aç/kapa "
                 f"LIMIT (maker; koruyucu stop hariç){dur}")
-        # TAKİPÇİ (2026-11-25): PEMBE/HULL9 çizgi sıralaması kuralı.
+        # TAKİPÇİ (2026-11-29): MAVİ/PEMBE çizgi kuralı.
         if takipci.is_takipci_mode(data.get("mode")) and \
                 takipci.is_takipci_mode(paper.mode):
             dur = "" if paper.running else \
@@ -567,14 +567,16 @@ def create_app(service: MarketService, store: SignalStore,
                 "info", "simulator",
                 f"TAKİPÇİ aktif — sembol {paper.symbol} · varyant: "
                 f"{_varyant} · çizgiler: PEMBE=HULL9, MAVİ=EMA50, "
-                f"YEŞİL=VWMA20, TURUNCU=EMA20 · LONG girişi: PEMBE üç "
-                f"çizginin de üstünde; SHORT girişi: PEMBE üçünün de "
-                f"altında; kapatma: PEMBE geri dönüp EMA20/VWMA20'den "
-                f"yakın olanına değince · çizgiler aynı seviyedeyken NÖTR "
-                f"(bekle) · TP yok — pozisyon kural çıkışına kadar "
-                f"tutulur · kâr bankası: açık kâr "
-                f"{paper.algo_bank_usd:.2f}$'a ulaşınca kâr cüzdana "
-                f"yazılır, pozisyon kapanır ve YENİ pozisyon beklenir "
+                f"YEŞİL=VWMA20, TURUNCU=EMA20 · SHORT: MAVİ dört "
+                f"çizginin de üstünde (mavi en üstte) olduğu sürece "
+                f"açık kalır · LONG: PEMBE MAVİ'nin üstüne çıkınca VEYA "
+                f"PEMBE YEŞİL+TURUNCU üstüne çıkınca açılır · iki kuraldan "
+                f"hangisi geçerliyse mevcut pozisyon kapatılıp ona geçilir "
+                f"· ikisi de yoksa NÖTR (nakitte bekle) · TP yok — yön "
+                f"karşı kural geçerli olana kadar tutulur · kâr bankası: "
+                f"açık kâr {paper.algo_bank_usd:.2f}$'a ulaşınca NET kârın "
+                f"tamamı cüzdana yazılır ve aynı yönde aynı ana para × "
+                f"kaldıraç notional ile ANINDA yeniden girilir "
                 f"(0 = kapalı) · zarar freni: net zarar "
                 f"{paper.algo_loss_usd:.2f}$'a ulaşınca kapanır; sonrası "
                 f"'Min. bekleme' kadar yeni giriş yok "
@@ -859,7 +861,7 @@ def create_app(service: MarketService, store: SignalStore,
                 f"· koruyucu stop "
                 f"%{paper.algo_sl*100:.2f} (acil çıkış) · tüm aç/kapa "
                 f"LIMIT (maker; koruyucu stop hariç){dur}")
-        # TAKİPÇİ (2026-11-25): PEMBE/HULL9 çizgi sıralaması kuralı.
+        # TAKİPÇİ (2026-11-29): MAVİ/PEMBE çizgi kuralı.
         if takipci.is_takipci_mode(data.get("mode")) and \
                 takipci.is_takipci_mode(paper.mode):
             dur = "" if paper.running else \
@@ -874,14 +876,16 @@ def create_app(service: MarketService, store: SignalStore,
                 "info", "simulator",
                 f"TAKİPÇİ aktif — sembol {paper.symbol} · varyant: "
                 f"{_varyant} · çizgiler: PEMBE=HULL9, MAVİ=EMA50, "
-                f"YEŞİL=VWMA20, TURUNCU=EMA20 · LONG girişi: PEMBE üç "
-                f"çizginin de üstünde; SHORT girişi: PEMBE üçünün de "
-                f"altında; kapatma: PEMBE geri dönüp EMA20/VWMA20'den "
-                f"yakın olanına değince · çizgiler aynı seviyedeyken NÖTR "
-                f"(bekle) · TP yok — pozisyon kural çıkışına kadar "
-                f"tutulur · kâr bankası: açık kâr "
-                f"{paper.algo_bank_usd:.2f}$'a ulaşınca kâr cüzdana "
-                f"yazılır, pozisyon kapanır ve YENİ pozisyon beklenir "
+                f"YEŞİL=VWMA20, TURUNCU=EMA20 · SHORT: MAVİ dört "
+                f"çizginin de üstünde (mavi en üstte) olduğu sürece "
+                f"açık kalır · LONG: PEMBE MAVİ'nin üstüne çıkınca VEYA "
+                f"PEMBE YEŞİL+TURUNCU üstüne çıkınca açılır · iki kuraldan "
+                f"hangisi geçerliyse mevcut pozisyon kapatılıp ona geçilir "
+                f"· ikisi de yoksa NÖTR (nakitte bekle) · TP yok — yön "
+                f"karşı kural geçerli olana kadar tutulur · kâr bankası: "
+                f"açık kâr {paper.algo_bank_usd:.2f}$'a ulaşınca NET kârın "
+                f"tamamı cüzdana yazılır ve aynı yönde aynı ana para × "
+                f"kaldıraç notional ile ANINDA yeniden girilir "
                 f"(0 = kapalı) · zarar freni: net zarar "
                 f"{paper.algo_loss_usd:.2f}$'a ulaşınca kapanır; sonrası "
                 f"'Min. bekleme' kadar yeni giriş yok "

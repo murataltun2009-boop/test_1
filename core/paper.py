@@ -2031,7 +2031,7 @@ class PaperTrader:
           osc_only    : 11 osilatorun skoru
           tk2         : kullanici kural listesi (core/tk2_rules.py)
           algograf    : grafik cizgi siralama kurali (core/algograf.py)
-          takipci     : PEMBE/HULL9 cizgi siralama kurali (core/takipci.py)
+          takipci     : MAVI/PEMBE cizgi kurali (core/takipci.py)
 
         Osilator modunda daha kucuk esikler kullanilir; bilesik esikler
         11 osilatorun ortalamasi icin neredeyse hic asilmaz.
@@ -2178,8 +2178,9 @@ class PaperTrader:
                 side=algograf.side_for_mode(self.mode),
                 prices=res.c)
 
-        # TAKIPCI (2026-11-25): PEMBE/HULL9 uc cizginin tamaminin altinda
-        # ise SHORT, ustunde ise LONG; EMA20/VWMA20'ye donuste kapanir.
+        # TAKIPCI (2026-11-29): MAVI (EMA50) en ustte ise SHORT; PEMBE
+        # (HULL9) MAVI'nin ustune cikinca VEYA YESIL+TURUNCU ustune
+        # cikinca LONG. Iki kuraldan hangisi gecerliyse ona gecis yapilir.
         if takipci.is_takipci_mode(self.mode):
             return takipci.series(
                 res.ma_series,
@@ -2733,9 +2734,12 @@ class PaperTrader:
         (TAKİPÇİ) serisinden gelir (AL / SAT / AL-KAPAT / SAT-KAPAT /
         NÖTR). Kural SADEDIR: TP, bekleme ve ribbon filtresi
         YOKTUR — kullanici kurali "pozisyonda kal" der. Pozisyon kuralin
-        çıkış etiketiyle kapanır. Iki ek vardir: koruyucu stop (`algo_sl`)
-        ve kâr bankası (`algo_bank_usd`; kâr cüzdana yazılır, pozisyon
-        aynı ana para × kaldıraç notional ile yeniden açılır).
+        çıkış etiketiyle kapanır. Iki ek vardir: koruyucu stop (`algo_sl`,
+        YALNIZ ALGO-GRAF) ve kâr bankası (`algo_bank_usd`; NET kârın
+        tamamı cüzdana yazılır, pozisyon aynı ana para × kaldıraç notional
+        ile yeniden açılır). TAKİPÇİ'de kâr bankası da ALGO-GRAF gibi
+        yeniden açar (2026-11-29 kullanıcı düzeltmesi); önceden kapanıp
+        kural sıfırlanana kadar kilitli kalıyordu.
 
         TÜM ALGO-GRAF modlarinda (`algograf` / `algograf_short` /
         `algograf_long`) iki ek koruma (2026-11-21/24):
@@ -2884,7 +2888,7 @@ class PaperTrader:
         # ---- 4) KÂR BANKASI (2026-11-14 kullanıcı kuralı) ------------
         # Açık pozisyonun kârı `algo_bank_usd` dolarına ulaşınca:
         #   1) pozisyon dolum fiyatından kapatılır (maker),
-        #   2) net kâr cüzdana (bakiyeye) yazılır,
+        #   2) NET kârın TAMAMI cüzdana (bakiyeye) yazılır,
         #   3) AYNI yönde, AYNI notional (ana para × kaldıraç) ile ANINDA
         #      yeniden girilir; eşik taze `algo_bank_usd` olur.
         # Örnek: 1000$ ana para 1010$ olunca 10$ kâr bankalanır ve pozisyon
@@ -2893,14 +2897,15 @@ class PaperTrader:
         # "kaybolmaz". Bar içi zirve/dip birden fazla adım tetikleyebilir
         # (10$, 20$, 30$ ... merdiveni); dolum asla tetik seviyesinden
         # KÖTÜ olmaz (gap'te daha iyi fiyattan dolar).
+        #
+        # TAKİPÇİ (2026-11-29 kullanıcı düzeltmesi): banka artık ALGO-GRAF
+        # ile AYNI davranır. Önceden pozisyon kapanıp kural sıfırlanana
+        # kadar kilitli kalıyordu ("bir daha pozisyon açmıyor"); şimdi
+        # kâr cüzdana yazılır ve aynı yönde aynı ana para × kaldıraç
+        # notional ile ANINDA yeniden girilir.
         p = self.position
         if p is not None and self.algo_bank_usd > 0 and p.qty > 0:
             adim = float(self.algo_bank_usd)
-            # TAKIPCI (2026-11-25 kullanici kurali): kâr bankalaninca
-            # pozisyon KAPANIR ve YENI pozisyon beklenir — ayni yonde
-            # aninda yeniden girilmez. Kural sifirlanana (AL/SAT disina
-            # cikana) kadar ayni yonde giris `_algo_stop_kilit` ile kapali.
-            takipci_modu = takipci.is_takipci_mode(self.mode)
             if p.bank_next_usd <= 0:
                 p.bank_next_usd = adim
             for _ in range(100):
@@ -2931,30 +2936,24 @@ class PaperTrader:
                 self._close(fiyat, f"{ad}: kâr bankası "
                             f"({net:+,.2f}$ cüzdana)", timeframe, maker=True)
                 self.banked_profit += max(0.0, net)
-                if takipci_modu:
-                    # Yeni pozisyon bekle: ayni yonde devam girisini kilitle.
-                    self._algo_stop_kilit = yon
-                    self._emit("trade",
-                               f"TAKİPÇİ: kâr bankalandı {net:+,.2f}$ · "
-                               f"yeni pozisyon bekleniyor (kural "
-                               f"sıfırlanınca giriş)")
-                    break
                 if notional_once <= 0:
                     break
                 # Aynı yönde, AYNI ana para × kaldıraç notional ile dön.
-                self._open(yon, fiyat, "ALGO-GRAF: kâr bankası sonrası "
+                self._open(yon, fiyat, f"{ad}: kâr bankası sonrası "
                            "yeniden giriş (ana para × kaldıraç)",
                            timeframe, maker=True, notional=notional_once)
                 yeni = self.position
                 if yeni is None:
                     break
-                if self.algo_sl > 0:
+                # TAKİPÇİ'de koruyucu stop YOKTUR.
+                if self.algo_sl > 0 \
+                        and not takipci.is_takipci_mode(self.mode):
                     yeni.stop_price = (fiyat * (1.0 - self.algo_sl)
                                        if yon == LONG
                                        else fiyat * (1.0 + self.algo_sl))
                 yeni.bank_next_usd = adim
                 self._emit("trade",
-                           f"ALGO-GRAF: kâr bankalandı {net:+,.2f}$ · "
+                           f"{ad}: kâr bankalandı {net:+,.2f}$ · "
                            f"ana para {yeni.margin:,.2f}$ × "
                            f"{yeni.eff_leverage:g}x = "
                            f"{yeni.notional:,.2f}$ notional ile devam · "

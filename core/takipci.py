@@ -1,34 +1,34 @@
 # -*- coding: utf-8 -*-
-"""TAKİPÇİ — PEMBE (HULL 9) çizgi sıralamasına dayanan 5 dk algoritması.
+"""TAKİPÇİ — MAVİ (EMA50) / PEMBE (HULL9) çizgi kuralı (5 dk).
 
-KULLANICI KURALI (2026-11-25, 5 dk periyot)
+KULLANICI KURALI (2026-11-29, 5 dk periyot)
 
 Grafik çizgileri ve renkleri (ALGO-GRAF ile aynı eşleme):
     TURUNCU = EMA20        #f7a35c
-    MAVİ    = EMA50        #4fc3f7
+    MAVİ    = EMA50        #4fc3f7  (açık mavi / turkuaz)
     PEMBE   = HULL 9       #ff8fb1
-    YEŞİL   = VWMA20       #7dd6a0
+    YEŞİL   = VWMA20       #7dd6a0  (açık yeşil / mint)
 
     EMA200 ve SMA200 grafikte yoktur ve hiçbir kuralda kullanılmaz.
 
-Kurallar (yalnız PEMBE'nin konumu belirleyicidir):
+Kurallar (iki kuraldan hangisi geçerliyse o yön; pozisyon kapatılıp
+geçiş yapılır):
 
-  SHORT : PEMBE, EMA50 + VWMA20 + EMA20 ÜÇÜNÜN DE ALTINDA olduğu sürece
-          SHORT aç ve pozisyonda kal.
-  SHORT KAPAT: PEMBE dipten yükselip EMA20 / VWMA20 çizgilerine
-          DEĞDİĞİNDE (ikisinden yakın olanına ulaştığında) kapat.
-  LONG  : PEMBE, EMA50 + VWMA20 + EMA20 ÜÇÜNÜN DE ÜSTÜNDE olduğu sürece
-          LONG aç ve pozisyonda kal.
-  LONG KAPAT: PEMBE tepeden dönüp EMA20 / VWMA20 çizgilerine DEĞDİĞİNDE
-          (ikisinden yakın olanına ulaştığında) kapat.
-  NÖTR  : Çizgiler aynı seviyedeyken / PEMBE üçlünün dışında değilken
-          bekle; yeni pozisyon açma.
+  SHORT : MAVİ (EMA50) DÖRT çizginin de ÜSTÜNDE olduğu sürece
+          (mavi en üstte) SHORT açık kalır.
+  LONG  : PEMBE (HULL9) MAVİ'nin ÜSTÜNE çıktığında (en üste çıkıp
+          mavinin üstünde kaldığında) VEYA PEMBE hem YEŞİL (VWMA20)
+          hem TURUNCU (EMA20) çizgisinin ÜSTÜNE çıktığında LONG aç.
+  GEÇİŞ : İki kuraldan hangisi geçerliyse mevcut pozisyon kapatılır ve
+          o yöne geçilir. LONG koşulu ile SHORT koşulu aynı barda
+          birlikte sağlanırsa (mavi en üstte ama PEMBE yeşil+turuncu
+          üstüne çıkmışsa) LONG önceliklidir.
+  NÖTR  : İki kural da sağlanmıyorsa pozisyon kapatılır, yeni pozisyon
+          açılmaz (nakitte bekle).
 
-Çıkış mantığı: PEMBE girişte EMA20 ve VWMA20'nin dışındadır. Geri
-döndüğünde önce bu iki çizgiden YAKIN olanına değer:
-    LONG  -> PEMBE <= max(EMA20, VWMA20)  (aşağı yönde ilk temas)
-    SHORT -> PEMBE >= min(EMA20, VWMA20)  (yukarı yönde ilk temas)
-`PAPER_TAKIPCI_TOUCH` (varsayılan 0) fiyatın oranı kadar ölü bant ekler.
+Çıkış ayrı bir "değme" kuralı DEĞİLDİR: yön, karşı kural geçerli olana
+kadar korunur; karşı kural geçerli olunca pozisyon kapatılıp ters yöne
+geçilir. Kural serisi NEDENSELDİR: i. bar yalnızca 0..i barlarına bakar.
 
 ÜÇ VARYANT (ALGO-GRAF ile aynı desen):
     takipci       : iki yön — LONG ve SHORT birlikte (sırayla)
@@ -40,10 +40,12 @@ YÜRÜTME KATMANI (`paper._algograf`) bu modlarda da geçerlidir:
     pozisyon kapanır. Kapanış sonrası bekleme = arayüzdeki "Min. bekleme"
     (0 = bekleme yok).
   * KÂR BANKASI: açık kâr `PAPER_ALGOGRAF_BANK_USD` (varsayılan 10$) olunca
-    pozisyon kapanır, net kâr cüzdana yazılır ve YENİ pozisyon beklenir
-    (kural sıfırlanana kadar aynı yönde yeniden girilmez).
-  * KORUYUCU STOP bu modlarda KAPALIDIR; çıkış kuraldan veya zarar
-    freninden gelir.
+    pozisyon kapanır, NET kârın TAMAMI cüzdana (bakiyeye) yazılır ve aynı
+    yönde, aynı ana para × kaldıraç notional ile ANINDA yeniden girilir
+    (pozisyon kaybolmaz; bankalanan kâr pozisyonu büyütmez).
+  * KORUYUCU STOP bu modlarda KAPALIDIR; çıkış kuraldan, kâr bankasından
+    veya zarar freninden gelir.
+  * TÜM aç/kapa LIMIT (maker) sayılır: komisyon düşer.
 """
 from __future__ import annotations
 
@@ -77,7 +79,7 @@ def side_for_mode(mode: object) -> Optional[int]:
 
 
 def touch_ratio() -> float:
-    """Değme/aynı seviye toleransı (fiyat oranı). Varsayılan 0 = sıkı."""
+    """Aynı seviye / ölü bant toleransı (fiyat oranı). Varsayılan 0 = sıkı."""
     try:
         return max(0.0, float(getattr(config, "PAPER_TAKIPCI_TOUCH", 0.0)))
     except (TypeError, ValueError):
@@ -97,17 +99,21 @@ def conditions(t: float, mavi: float, pembe: float, yesil: float,
     """Bir barın TAKİPÇİ koşulları.
 
     t=TURUNCU(EMA20), mavi=MAVİ(EMA50), pembe=HULL9, yesil=YEŞİL(VWMA20).
+
+    * ``short_on``  : MAVİ dört çizginin de üstünde (mavi en üstte).
+    * ``long_top``  : PEMBE MAVİ'nin üstünde (pembe en üste çıkmış).
+    * ``long_cross``: PEMBE hem YEŞİL hem TURUNCU'nun üstünde.
+    * ``long_on``   : long_top VEYA long_cross (LONG önceliklidir).
     """
-    # PEMBE üçlünün TAMAMININ üstünde / altında mı?
-    long_entry = (_above(pembe, t, eps) and _above(pembe, mavi, eps)
-                  and _above(pembe, yesil, eps))
-    short_entry = (_below(pembe, t, eps) and _below(pembe, mavi, eps)
-                   and _below(pembe, yesil, eps))
-    # Çıkış: PEMBE geri dönüp EMA20 / VWMA20 çizgilerinden yakınına değdi.
-    long_exit = pembe <= max(t, yesil) + eps
-    short_exit = pembe >= min(t, yesil) - eps
-    return {"long_entry": long_entry, "short_entry": short_entry,
-            "long_exit": long_exit, "short_exit": short_exit}
+    # SHORT: MAVİ (EMA50) en üstte — dört çizginin de üstünde.
+    short_on = (_above(mavi, t, eps) and _above(mavi, yesil, eps)
+                and _above(mavi, pembe, eps))
+    # LONG: PEMBE MAVİ'nin üstünde VEYA PEMBE yeşil + turuncu üstünde.
+    long_top = _above(pembe, mavi, eps)
+    long_cross = _above(pembe, yesil, eps) and _above(pembe, t, eps)
+    long_on = long_top or long_cross
+    return {"short_on": short_on, "long_on": long_on,
+            "long_top": long_top, "long_cross": long_cross}
 
 
 def _arrays(ma_series: dict) -> Optional[tuple]:
@@ -117,6 +123,23 @@ def _arrays(ma_series: dict) -> Optional[tuple]:
                                LINE_KEYS["PEMBE"], LINE_KEYS["YEŞİL"]))
     except (KeyError, TypeError):
         return None
+
+
+def target_at(t: float, mavi: float, pembe: float, yesil: float,
+              eps: float, *, side: Optional[int] = None) -> int:
+    """Bir barın hedef pozisyonu: +1 LONG, -1 SHORT, 0 düz.
+
+    LONG koşulu SHORT koşulundan önce kontrol edilir: mavi en üstte olsa
+    bile PEMBE yeşil + turuncu üstüne çıkmışsa LONG geçerlidir.
+    ``side`` verilirse yalnız o yöne izin verilir.
+    """
+    c = conditions(t, mavi, pembe, yesil, eps)
+    hedef = 1 if c["long_on"] else (-1 if c["short_on"] else 0)
+    if side is not None:
+        yon = 1 if int(side) > 0 else -1
+        if hedef != yon:
+            hedef = 0
+    return hedef
 
 
 def series(ma_series: dict, *, side: Optional[int] = None,
@@ -155,48 +178,22 @@ def series(ma_series: dict, *, side: Optional[int] = None,
             out.append("NÖTR")
             continue
         eps = abs(t) * eps_oran
-        c = conditions(t, mavi, pembe, yesil, eps)
+        hedef = target_at(t, mavi, pembe, yesil, eps,
+                          side=(yon if yon != 0 else None))
 
-        if state > 0:
-            # ---- AÇIK LONG ------------------------------------------
-            if c["long_exit"]:
-                out.append("AL-KAPAT")
-                state = 0
-            else:
-                out.append("AL")
+        if hedef == state:
+            # Yön değişmedi: mevcut kararı sürdür.
+            out.append("AL" if state > 0 else "SAT" if state < 0 else "NÖTR")
             continue
 
-        if state < 0:
-            # ---- AÇIK SHORT -----------------------------------------
-            if c["short_exit"]:
-                out.append("SAT-KAPAT")
-                state = 0
-            else:
-                out.append("SAT")
-            continue
-
-        # ---- DÜZ: giriş ---------------------------------------------
-        if yon > 0:
-            if c["long_entry"]:
-                out.append("AL")
-                state = 1
-            else:
-                out.append("NÖTR")
-        elif yon < 0:
-            if c["short_entry"]:
-                out.append("SAT")
-                state = -1
-            else:
-                out.append("NÖTR")
-        elif c["long_entry"]:
+        # Yön değişti: mevcut pozisyonu kapat, yeni yöne geç.
+        if hedef > 0:
             out.append("AL")
-            state = 1
-        elif c["short_entry"]:
+        elif hedef < 0:
             out.append("SAT")
-            state = -1
         else:
-            # Çizgiler iç içe / aynı seviyede: nötr bekle.
-            out.append("NÖTR")
+            out.append("AL-KAPAT" if state > 0 else "SAT-KAPAT")
+        state = hedef
 
     return out
 

@@ -6,7 +6,7 @@
      maximum-scale kilitlenmez: kullanici grafikte yakinlastirabilmeli. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>BTCUSDT 4 Saat · Canlı Teknik Analiz</title>
-<link rel="stylesheet" href="/static/style.css?v=56">
+<link rel="stylesheet" href="/static/style.css?v=57">
 
 <!-- ---- PWA: "Ana ekrana ekle" icin gerekli etiketler ---------- -->
 <link rel="manifest" href="/static/manifest.webmanifest">
@@ -182,7 +182,7 @@
           <label class="wfull" id="algoBankWrap" style="display:none">ALGO-GRAF / TAKİPÇİ kâr bankası eşiği ($)
             <input id="pAlgoBank" type="number" step="1" min="0" max="100000" value="10">
             <button id="pAlgoBankApply" class="btn small" type="button">Uygula</button>
-            <span class="hint">açık kâr bu tutara ulaşınca kâr cüzdana yazılır · ALGO-GRAF: pozisyon aynı yönde, aynı ana para × kaldıraç notional ile anında yeniden açılır (pozisyon kaybolmaz) · TAKİPÇİ: pozisyon kapanır ve YENİ pozisyon beklenir · 0 = kapalı · Uygula açık pozisyona hemen uygular</span>
+            <span class="hint">açık kâr bu tutara ulaşınca NET kârın tamamı cüzdana yazılır · ALGO-GRAF ve TAKİPÇİ: pozisyon aynı yönde, aynı ana para × kaldıraç notional ile anında yeniden açılır (pozisyon kaybolmaz, bankalanan kâr büyütmez) · 0 = kapalı · Uygula açık pozisyona hemen uygular</span>
           </label>
           <label class="wfull" id="algoLossWrap" style="display:none">ALGO-GRAF / TAKİPÇİ zarar freni ($)
             <input id="pAlgoLoss" type="number" step="1" min="0" max="100000" value="5">
@@ -215,10 +215,10 @@
                 <option value="algograf_long">ALGO-GRAF — yalnız LONG (giriş: PEMBE/HULL9 diğer üç çizginin üstünde VE HULL AL (fiyat HULL9 üstünde) birlikte; MAVİ'nin en altta olması gerekmez; HULL NÖTR veya SAT iken yeni LONG açılmaz; kapatma: YEŞİL PEMBE'nin üstüne çıkarsa (HULL &amp; VWMA ikisi de AL değilken) veya HULL SAT olur olmaz (bar kapanışı beklenmeden) ya da net zarar zarar freni tutarına ulaşınca)</option>
                 <option value="algograf_short">ALGO-GRAF - yalnız SHORT (giriş: MAVİ en üst / PEMBE en alt, EMA20 VWMA20'nin üstünde VE HULL SAT (fiyat HULL9 altında) birlikte; HULL NÖTR veya AL iken yeni SHORT açılmaz; kapatma: SHORT dizilimi bozulursa veya HULL AL olur olmaz (bar kapanışı beklenmeden) ya da net zarar zarar freni tutarına ulaşınca)</option>
               </optgroup>
-              <optgroup label="— TAKİPÇİ (PEMBE/HULL9 çizgi sıralaması, 5 dk) —">
-                <option value="takipci">TAKİPÇİ — iki yön (LONG + SHORT)</option>
-                <option value="takipci_long">TAKİPÇİ — yalnız LONG (PEMBE EMA50 + VWMA20 + EMA20'nin üstünde iken LONG aç/koru; PEMBE geri dönüp EMA20/VWMA20'ye değince kapat)</option>
-                <option value="takipci_short">TAKİPÇİ — yalnız SHORT (PEMBE EMA50 + VWMA20 + EMA20'nin altında iken SHORT aç/koru; PEMBE geri dönüp EMA20/VWMA20'ye değince kapat)</option>
+              <optgroup label="— TAKİPÇİ (MAVİ/PEMBE çizgi kuralı, 5 dk) —">
+                <option value="takipci">TAKİPÇİ — iki yön (MAVİ en üstte → SHORT; PEMBE MAVİ veya YEŞİL+TURUNCU üstüne çıkınca → LONG; kural değişince kapat ve geç)</option>
+                <option value="takipci_long">TAKİPÇİ — yalnız LONG (PEMBE MAVİ'nin üstüne VEYA YEŞİL+TURUNCU üstüne çıkınca LONG aç; koşul bitince kapat)</option>
+                <option value="takipci_short">TAKİPÇİ — yalnız SHORT (MAVİ dört çizginin de üstünde iken SHORT aç/koru; mavi en üstten inince kapat)</option>
               </optgroup>
               <optgroup label="— Hareketli_Yeni (MA AL/SAT/NÖTR sayımı, 5 dk) —">
                 <option value="hareketli_yeni">Hareketli_Yeni — iki yön (15 MA AL/SAT/NÖTR sayımı; AL>SAT&NÖTR → LONG; SAT>AL&NÖTR → SHORT; kapatma: AL≤NÖTR|SAT veya SAT≤NÖTR|AL; HULL çıkış)</option>
@@ -382,6 +382,6 @@ window.addEventListener("error", function (e) {
   box.textContent = "JS HATA: " + msg;
 });
 </script>
-<script src="/static/app.js?v=58"></script>
+<script src="/static/app.js?v=59"></script>
 </body>
 </html>
