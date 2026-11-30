@@ -2222,32 +2222,33 @@ def t_fib_trend_gate():
     h = yukari + 8.0
     l = yukari - 8.0
 
-    karar_eski = trend.FIB_ON
+    # Test, uretimde ayarlanan pencere/esigi DEGIL, belgelenen varsayilanlari
+    # dogrular: config'te FIB_WINDOW/GATE ileride yeniden ayarlanabilir; kural
+    # (altin cebe bypass + ucta engel) ayni kalmalidir.
+    eski = (trend.FIB_ON, trend.FIB_WINDOW, trend.FIB_GATE)
     try:
         trend.FIB_ON = True   # olcum: trend fib kapali default; test izole
+        trend.FIB_WINDOW = 160
+        trend.FIB_GATE = 0.15
         karar = trend.decide_series(h, l, yukari, pull_atr=0)
         assert karar[-1] == "GÜÇLÜ AL", \
             f"altin cebe GUCLU AL uretmeliydi: {karar[-1]}"
-    finally:
-        trend.FIB_ON = karar_eski
 
-    # Ayni veri fib KAPALI: normal AL uretilirdi (bypass etkisi izole).
-    eski = trend.FIB_ON
-    try:
+        # Ayni veri fib KAPALI: normal AL uretilirdi (bypass etkisi izole).
         trend.FIB_ON = False
         karar2 = trend.decide_series(h, l, yukari, pull_atr=0)
         assert karar2[-1] == "AL", \
             f"fib kapaliyken AL beklenirdi: {karar2[-1]}"
-    finally:
-        trend.FIB_ON = eski
 
-    # UC ENGEL: mum cok yakin (theta ~ 0.1) satiri devami engellenir.
-    tepe = np.concatenate([np.linspace(100, 170, 50),
-                           np.linspace(170, 169.5, 20)])
-    trend.FIB_ON = True
-    karar3 = trend.decide_series(tepe + 8.0, tepe - 8.0, tepe, pull_atr=0)
-    assert karar3[-1] == "", f"uca yakin devam girisi engellenmeliydi: " \
-                             f"'{karar3[-1]}'"
+        # UC ENGEL: mum cok yakin (theta ~ 0.1) satiri devami engellenir.
+        tepe = np.concatenate([np.linspace(100, 170, 50),
+                               np.linspace(170, 169.5, 20)])
+        trend.FIB_ON = True
+        karar3 = trend.decide_series(tepe + 8.0, tepe - 8.0, tepe, pull_atr=0)
+        assert karar3[-1] == "", f"uca yakin devam girisi engellenmeliydi: " \
+                                 f"'{karar3[-1]}'"
+    finally:
+        trend.FIB_ON, trend.FIB_WINDOW, trend.FIB_GATE = eski
 
 
 ok.append(test("FIB+trend: altın cebe GÜÇLÜ bypass + uçta engel",

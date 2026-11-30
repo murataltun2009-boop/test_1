@@ -234,6 +234,12 @@ PAPER_TREND_TRAIL_ATR = 1.0
 PAPER_TREND_RISK_PCT = 0.02
 PAPER_TREND_MAX_LEV = 5.0
 PAPER_TREND_LOCK_PCT = 0.03
+# Kâr kilidi sonrasi davranis: "wait" = kisa bekleme + sinyali yeniden
+# degerlendir; "protected" = ayni yonde kilit seviyesinde stopla hemen
+# yeniden ac. (646c8ca'daki config yenilemesinde bu satir silinmisti;
+# varsayilan "protected" olunca trend/PPT "bekleme sonrasi yeniden
+# degerlendir" kurali bozuluyordu.)
+PAPER_TREND_LOCK_REENTRY = "wait"
 PAPER_TREND_PULL_ATR = 1.0
 PAPER_TREND_PULL_BARS = 20
 PAPER_FLIP_COOLDOWN_SEC = 60
