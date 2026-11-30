@@ -836,9 +836,10 @@ class MarketService:
                 return None
             return seri[idx] if 0 <= idx < len(seri) else None
         if takipci.is_takipci_mode(mode):
-            # TAKİPÇİ (2026-11-29): MAVİ (EMA50) en üstte ise SHORT; PEMBE
-            # (HULL9) MAVİ'nin üstüne VEYA YEŞİL+TURUNCU üstüne çıkınca
-            # LONG. İki kuraldan hangisi geçerliyse ona geçilir. KAPANMIS bar.
+            # TAKİPÇİ (2026-11-30): MAVİ en üstte + PEMBE iki hızlı çizginin
+            # altında -> SHORT; PEMBE iki hızlı çizgiyi yukarı kesince SHORT
+            # kapanır, LONG açılır. PEMBE iki hızlı çizginin altına inince
+            # LONG kapanır, SHORT açılır (kapanış = diğerinin açılışı).
             cs = _kapali_mumlar(candles or [])
             if not cs or not tf:
                 return None
@@ -1031,8 +1032,9 @@ class MarketService:
             series = [_LABEL_TO_SIGNAL.get(k, Signal.NEUTRAL)
                       for k in karar]
         elif takipci.is_takipci_mode(mode):
-            # TAKİPÇİ (2026-11-29): MAVİ en üstte -> SHORT; PEMBE MAVİ
-            # veya YEŞİL+TURUNCU üstüne çıkınca -> LONG; geçiş yapılır.
+            # TAKİPÇİ (2026-11-30): MAVİ en üstte + PEMBE en altta -> SHORT;
+            # PEMBE hızlı çizgi çiftini yukarı/aşağı kesince yön değişir
+            # (kapanış = diğerinin açılışı).
             karar = self.takipci_labels(tf)
             series = [_LABEL_TO_SIGNAL.get(k, Signal.NEUTRAL)
                       for k in karar]

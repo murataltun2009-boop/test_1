@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """TAKİPÇİ — MAVİ (EMA50) / PEMBE (HULL9) çizgi kuralı (5 dk).
 
-KULLANICI KURALI (2026-11-29, 5 dk periyot)
+KULLANICI KURALI (2026-11-30, 5 dk periyot)
 
 Grafik çizgileri ve renkleri (ALGO-GRAF ile aynı eşleme):
     TURUNCU = EMA20        #f7a35c
@@ -11,24 +11,29 @@ Grafik çizgileri ve renkleri (ALGO-GRAF ile aynı eşleme):
 
     EMA200 ve SMA200 grafikte yoktur ve hiçbir kuralda kullanılmaz.
 
-Kurallar (iki kuraldan hangisi geçerliyse o yön; pozisyon kapatılıp
-geçiş yapılır):
+SHORT
+  * MAVİ (EMA50) EN ÜSTTE ve PEMBE (HULL9) iki hızlı çizginin
+    (YEŞİL + TURUNCU) ALTINDA olduğu sürece SHORT açık kalır.
+  * PEMBE yukarı yönlü çıkmaya başlayıp iki hızlı çizgiyi de yukarı
+    kestiğinde (artık ikisinin de üstünde olduğunda) SHORT kapatılır
+    ve AYNI ANDA LONG açılır.
 
-  SHORT : MAVİ (EMA50) DÖRT çizginin de ÜSTÜNDE olduğu sürece
-          (mavi en üstte) SHORT açık kalır.
-  LONG  : PEMBE (HULL9) MAVİ'nin ÜSTÜNE çıktığında (en üste çıkıp
-          mavinin üstünde kaldığında) VEYA PEMBE hem YEŞİL (VWMA20)
-          hem TURUNCU (EMA20) çizgisinin ÜSTÜNE çıktığında LONG aç.
-  GEÇİŞ : İki kuraldan hangisi geçerliyse mevcut pozisyon kapatılır ve
-          o yöne geçilir. LONG koşulu ile SHORT koşulu aynı barda
-          birlikte sağlanırsa (mavi en üstte ama PEMBE yeşil+turuncu
-          üstüne çıkmışsa) LONG önceliklidir.
-  NÖTR  : İki kural da sağlanmıyorsa pozisyon kapatılır, yeni pozisyon
-          açılmaz (nakitte bekle).
+LONG
+  * PEMBE MAVİ + TURUNCU + YEŞİL üçünün de ÜSTÜNDE olduğu sürece
+    LONG açık kalır.
+  * PEMBE en üstteyken aşağı yönlü diş yapıp iki hızlı çizginin de
+    ALTINA indiğinde LONG kapatılır ve AYNI ANDA SHORT açılır.
 
-Çıkış ayrı bir "değme" kuralı DEĞİLDİR: yön, karşı kural geçerli olana
-kadar korunur; karşı kural geçerli olunca pozisyon kapatılıp ters yöne
-geçilir. Kural serisi NEDENSELDİR: i. bar yalnızca 0..i barlarına bakar.
+GEÇİŞ (kullanıcı kuralı)
+  * Bir pozisyonun KAPANIŞI diğerinin AÇILIŞIDIR: SHORT kapanınca
+    LONG, LONG kapanınca SHORT açılır; arada nakit bekleme yoktur.
+  * İki hızlı çizgi arasındaki ölü bantta (PEMBE çizgiler arasında)
+    mevcut yön KORUNUR; bu bantta sürekli aç/kapa (komisyon) olmaz.
+  * Düz (pozisyon yok) iken: PEMBE üç çizginin de üstündeyse LONG,
+    MAVİ en üstte ve PEMBE iki hızlı çizginin de altındaysa SHORT;
+    aksi halde NÖTR (bekle).
+
+Kural serisi NEDENSELDİR: i. bar yalnızca 0..i barlarına bakar.
 
 ÜÇ VARYANT (ALGO-GRAF ile aynı desen):
     takipci       : iki yön — LONG ve SHORT birlikte (sırayla)
@@ -100,20 +105,35 @@ def conditions(t: float, mavi: float, pembe: float, yesil: float,
 
     t=TURUNCU(EMA20), mavi=MAVİ(EMA50), pembe=HULL9, yesil=YEŞİL(VWMA20).
 
-    * ``short_on``  : MAVİ dört çizginin de üstünde (mavi en üstte).
-    * ``long_top``  : PEMBE MAVİ'nin üstünde (pembe en üste çıkmış).
-    * ``long_cross``: PEMBE hem YEŞİL hem TURUNCU'nun üstünde.
-    * ``long_on``   : long_top VEYA long_cross (LONG önceliklidir).
+    * ``short_entry``: MAVİ en üstte VE PEMBE iki hızlı çizginin de altında.
+    * ``long_entry`` : PEMBE üç çizginin de (MAVİ + TURUNCU + YEŞİL) üstünde.
+    * ``short_exit`` : PEMBE iki hızlı çizgiyi de yukarı geçti (SHORT -> LONG).
+    * ``long_exit``  : PEMBE iki hızlı çizginin de altına indi (LONG -> SHORT).
+
+    İki hızlı çizgi arasındaki bantta iki çıkış koşulu da YANLIŞTIR; bu
+    yüzden mevcut yön korunur (titreme/aşırı işlem önlenir).
     """
-    # SHORT: MAVİ (EMA50) en üstte — dört çizginin de üstünde.
-    short_on = (_above(mavi, t, eps) and _above(mavi, yesil, eps)
+    # SHORT girişi: MAVİ (EMA50) en üstte, PEMBE iki hızlı çizginin altında.
+    mavi_top = (_above(mavi, t, eps) and _above(mavi, yesil, eps)
                 and _above(mavi, pembe, eps))
-    # LONG: PEMBE MAVİ'nin üstünde VEYA PEMBE yeşil + turuncu üstünde.
-    long_top = _above(pembe, mavi, eps)
-    long_cross = _above(pembe, yesil, eps) and _above(pembe, t, eps)
-    long_on = long_top or long_cross
-    return {"short_on": short_on, "long_on": long_on,
-            "long_top": long_top, "long_cross": long_cross}
+    pembe_bottom = (_below(pembe, t, eps) and _below(pembe, yesil, eps))
+    short_entry = mavi_top and pembe_bottom
+
+    # LONG girişi: PEMBE üç çizginin de üstünde.
+    long_entry = (_above(pembe, mavi, eps) and _above(pembe, t, eps)
+                  and _above(pembe, yesil, eps))
+
+    # Geçiş eşikleri: iki hızlı çizginin ZARFI (en üst / en alt).
+    # PEMBE yukarıda ikisini de geçmişse SHORT kapanır; aşağıda ikisinin
+    # de altına inmişse LONG kapanır. Arada kalan bantta yön korunur.
+    hizli_ust = max(t, yesil)
+    hizli_alt = min(t, yesil)
+    short_exit = _above(pembe, hizli_ust, eps)
+    long_exit = _below(pembe, hizli_alt, eps)
+
+    return {"short_entry": short_entry, "long_entry": long_entry,
+            "short_exit": short_exit, "long_exit": long_exit,
+            "mavi_top": mavi_top, "pembe_bottom": pembe_bottom}
 
 
 def _arrays(ma_series: dict) -> Optional[tuple]:
@@ -126,15 +146,32 @@ def _arrays(ma_series: dict) -> Optional[tuple]:
 
 
 def target_at(t: float, mavi: float, pembe: float, yesil: float,
-              eps: float, *, side: Optional[int] = None) -> int:
+              eps: float, *, side: Optional[int] = None,
+              state: int = 0) -> int:
     """Bir barın hedef pozisyonu: +1 LONG, -1 SHORT, 0 düz.
 
-    LONG koşulu SHORT koşulundan önce kontrol edilir: mavi en üstte olsa
-    bile PEMBE yeşil + turuncu üstüne çıkmışsa LONG geçerlidir.
-    ``side`` verilirse yalnız o yöne izin verilir.
+    Karar ÖNCEKİ duruma (``state``) bağlıdır:
+      * Açık LONG  -> PEMBE iki hızlı çizginin altına inerse SHORT'a geç.
+      * Açık SHORT -> PEMBE iki hızlı çizgiyi yukarı geçerse LONG'a geç.
+      * Düz        -> PEMBE üç çizginin üstündeyse LONG, MAVİ en üstte ve
+                      PEMBE iki hızlı çizginin altındaysa SHORT.
+    Bantta (çıkış koşulu yok) mevcut yön korunur; böylece bir pozisyonun
+    kapanışı diğerinin açılışı olur ve sürekli flip (komisyon) olmaz.
+
+    ``side`` verilirse yalnız o yöne izin verilir (varyant filtresi).
     """
     c = conditions(t, mavi, pembe, yesil, eps)
-    hedef = 1 if c["long_on"] else (-1 if c["short_on"] else 0)
+    if state > 0:
+        hedef = -1 if c["long_exit"] else 1
+    elif state < 0:
+        hedef = 1 if c["short_exit"] else -1
+    else:
+        if c["long_entry"]:
+            hedef = 1
+        elif c["short_entry"]:
+            hedef = -1
+        else:
+            hedef = 0
     if side is not None:
         yon = 1 if int(side) > 0 else -1
         if hedef != yon:
@@ -179,14 +216,14 @@ def series(ma_series: dict, *, side: Optional[int] = None,
             continue
         eps = abs(t) * eps_oran
         hedef = target_at(t, mavi, pembe, yesil, eps,
-                          side=(yon if yon != 0 else None))
+                          side=(yon if yon != 0 else None), state=state)
 
         if hedef == state:
             # Yön değişmedi: mevcut kararı sürdür.
             out.append("AL" if state > 0 else "SAT" if state < 0 else "NÖTR")
             continue
 
-        # Yön değişti: mevcut pozisyonu kapat, yeni yöne geç.
+        # Yön değişti: bir pozisyonun kapanışı diğerinin açılışıdır.
         if hedef > 0:
             out.append("AL")
         elif hedef < 0:

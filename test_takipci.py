@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""TAKİPÇİ — MAVİ (EMA50) / PEMBE (HULL9) çizgi kuralı testi (2026-11-29).
+"""TAKİPÇİ — MAVİ (EMA50) / PEMBE (HULL9) çizgi kuralı testi (2026-11-30).
 
 Kullanıcı kuralı (5 dk, 4 çizgi — EMA200/SMA200 kullanılmaz):
   * Çizgiler: PEMBE=HULL9, MAVİ=EMA50, YEŞİL=VWMA20, TURUNCU=EMA20.
-  * SHORT: MAVİ dört çizginin de ÜSTÜNDE (mavi en üstte) olduğu sürece
-    açık kalır.
-  * LONG: PEMBE MAVİ'nin ÜSTÜNE çıkınca VEYA PEMBE YEŞİL + TURUNCU'nun
-    üstüne çıkınca açılır.
-  * İki kuraldan hangisi geçerliyse mevcut pozisyon kapatılıp ona geçilir;
-    ikisi birlikte sağlanırsa LONG önceliklidir.
-  * İkisi de yoksa NÖTR (nakitte bekle).
+  * SHORT: MAVİ en üstte VE PEMBE iki hızlı çizginin (YEŞİL+TURUNCU)
+    altında olduğu sürece açık kalır. PEMBE yukarı dönüp iki hızlı çizgiyi
+    de yukarı keserse SHORT kapanır, AYNI ANDA LONG açılır.
+  * LONG: PEMBE MAVİ+TURUNCU+YEŞİL üçünün de üstünde olduğu sürece açık
+    kalır. PEMBE en üstteyken aşağı dönüp iki hızlı çizginin de altına
+    inerse LONG kapanır, AYNI ANDA SHORT açılır.
+  * Bir pozisyonun kapanışı diğerinin açılışıdır (arada nakit bekleme yok).
+  * İki hızlı çizgi arasındaki bantta mevcut yön korunur (titreme yok).
+  * Düz iken: PEMBE üç çizginin de üstündeyse LONG; MAVİ en üstte ve PEMBE
+    iki hızlı çizginin de altındaysa SHORT; aksi halde NÖTR.
   * Varyantlar: takipci (iki yön), takipci_long, takipci_short.
   * Zarar freni: net zarar 5$ (varsayılan) -> kapanır; sonrası "Min.
     bekleme" kadar yeni giriş yok (0 = bekleme yok).
@@ -74,12 +77,15 @@ def trader(mode="takipci"):
 
 # Hazır dizilimler (fiyat ~100):
 #   (TURUNCU, MAVI, PEMBE, YESIL)
-RS = (101.0, 104.0, 98.0, 100.0)       # MAVI en ustte -> SHORT
-RS_KAL = (101.0, 104.0, 99.5, 100.0)   # MAVI hala en ustte -> SAT
-R_CROSS = (101.0, 104.0, 102.0, 100.0)  # PEMBE yesil+turuncu ustunde -> LONG
-RL = (99.0, 97.0, 104.0, 100.0)        # PEMBE MAVI'nin ustunde -> LONG
-RL_KAL = (99.0, 97.0, 100.5, 100.0)    # PEMBE hala MAVI'nin ustunde -> AL
-RNEUT = (101.0, 100.0, 98.0, 100.0)    # MAVI en ustte degil, PEMBE de degil -> NOTR
+RS = (101.0, 104.0, 98.0, 100.0)       # MAVI en ustte + PEMBE en altta -> SHORT
+RS_KAL = (101.0, 104.0, 99.5, 100.0)   # PEMBE hala iki hizli cizginin altinda -> SAT
+RS_BANT = (101.0, 104.0, 100.5, 100.0)  # iki hizli cizgi ARASINDA -> SAT kalir
+RS_CIK = (101.0, 104.0, 101.5, 100.0)  # PEMBE iki hizli cizgiyi de gecti -> LONG'a gecis
+RL = (99.0, 97.0, 104.0, 100.0)        # PEMBE ucunun de ustunde -> LONG
+RL_KAL = (99.0, 97.0, 100.5, 100.0)    # PEMBE hala iki hizli cizginin ustunde -> AL
+RL_BANT = (99.0, 97.0, 99.5, 100.0)    # iki hizli cizgi ARASINDA -> AL kalir
+RL_DUS = (101.0, 104.0, 98.5, 100.0)   # PEMBE iki hizli cizginin de altinda -> SHORT'a gecis
+RNEUT = (101.0, 100.0, 98.0, 100.0)    # MAVI en ustte degil, PEMBE de ucun ustunde degil
 
 # ==================================================================
 print("1) Mod ailesi ve cizgi eslemesi")
@@ -105,60 +111,92 @@ kontrol("1.8 yon eslemesi",
         and takipci.side_for_mode("takipci") is None)
 
 # ==================================================================
-print("2) SHORT: MAVI en ustte -> ac/koru; kural bozulunca kapat/gecis")
-seri = takipci.series(ma([RS, RS_KAL]))
+print("2) SHORT: MAVI en ustte + PEMBE en altta -> ac/koru; "
+      "hizli cizgi ciftini yukari gecince LONG'a gec")
+seri = takipci.series(ma([RS]))
 kontrol("2.1 giris SAT", seri[0] == "SAT")
-kontrol("2.2 MAVI en ustte kaldikca SAT", seri[1] == "SAT")
+seri = takipci.series(ma([RS, RS_KAL]))
+kontrol("2.2 PEMBE iki hizli cizginin altinda kaldikca SAT",
+        seri == ["SAT", "SAT"])
 
-# MAVI en ustte degil, PEMBE de yesil+turuncu ustunde degil -> NOTR kapatir.
-seri = takipci.series(ma([RS, RNEUT]))
-kontrol("2.3 MAVI en ustten inince SAT-KAPAT", seri[1] == "SAT-KAPAT")
+# PEMBE iki hizli cizgi arasinda (bant) -> mevcut yon KORUNUR.
+seri = takipci.series(ma([RS, RS_BANT]))
+kontrol("2.3 bantta SAT korunur (titreme yok)",
+        seri == ["SAT", "SAT"])
 
-# PEMBE yesil+turuncu ustune cikinca LONG'a gecis (MAVI hala en ustte).
-seri = takipci.series(ma([RS, R_CROSS]))
-kontrol("2.4 PEMBE yesil+turuncu ustune cikinca LONG'a gecis",
-        seri[1] == "AL")
+# PEMBE iki hizli cizgiyi de yukari gecti -> SHORT kapanir, LONG acilir.
+seri = takipci.series(ma([RS, RS_CIK]))
+kontrol("2.4 PEMBE hizli cifti yukari gecince SHORT -> LONG (KAPAT yok)",
+        seri == ["SAT", "AL"])
 
 # ==================================================================
-print("3) LONG: PEMBE MAVI'nin ustunde -> ac/koru; kural bozulunca gecis")
-seri = takipci.series(ma([RL, RL_KAL]))
+print("3) LONG: PEMBE uc cizginin de ustunde -> ac/koru; "
+      "hizli cizgi ciftini asagi gecince SHORT'a gec")
+seri = takipci.series(ma([RL]))
 kontrol("3.1 giris AL", seri[0] == "AL")
-kontrol("3.2 PEMBE MAVI'nin ustunde kaldikca AL", seri[1] == "AL")
+seri = takipci.series(ma([RL, RL_KAL]))
+kontrol("3.2 PEMBE iki hizli cizginin ustunde kaldikca AL",
+        seri == ["AL", "AL"])
 
-# PEMBE MAVI'nin altina inip MAVI en uste gecince SHORT'a gecis.
-seri = takipci.series(ma([RL, RS]))
-kontrol("3.3 MAVI en uste gecince SAT'a gecis", seri[1] == "SAT")
+# PEMBE iki hizli cizgi arasinda (bant) -> mevcut yon KORUNUR.
+seri = takipci.series(ma([RL, RL_BANT]))
+kontrol("3.3 bantta AL korunur (titreme yok)",
+        seri == ["AL", "AL"])
 
-# PEMBE MAVI'nin altinda, MAVI de en ustte degil -> AL-KAPAT.
-seri = takipci.series(ma([RL, RNEUT]))
-kontrol("3.4 kural bitince AL-KAPAT", seri[1] == "AL-KAPAT")
+# PEMBE iki hizli cizginin de altina indi -> LONG kapanir, SHORT acilir.
+seri = takipci.series(ma([RL, RL_DUS]))
+kontrol("3.4 PEMBE hizli cifti asagi gecince LONG -> SHORT (KAPAT yok)",
+        seri == ["AL", "SAT"])
 
 # ==================================================================
-print("4) NOTR ve varyantlar")
+print("4) NOTR, duz giris ve varyantlar")
 seri = takipci.series(ma([RNEUT]))
 kontrol("4.1 iki kural da yok -> NOTR", seri[0] == "NÖTR")
 seri = takipci.series(ma([(100.0, 100.0, 100.0, 100.0)]))
 kontrol("4.2 tam cakisma -> NOTR", seri[0] == "NÖTR")
 
-seri = takipci.series(ma([RS]), side=1)
-kontrol("4.3 takipci_long SHORT diziliminde NOTR", seri[0] == "NÖTR")
-seri = takipci.series(ma([RL]), side=-1)
-kontrol("4.4 takipci_short LONG diziliminde NOTR", seri[0] == "NÖTR")
-seri = takipci.series(ma([RL]), side=1)
-kontrol("4.5 takipci_long LONG diziliminde AL", seri[0] == "AL")
-seri = takipci.series(ma([RS]), side=-1)
-kontrol("4.6 takipci_short SHORT diziliminde SAT", seri[0] == "SAT")
+# Duz iken PEMBE hizli ciftin ustunde ama MAVI'nin altinda: giris YOK.
+seri = takipci.series(ma([RS_CIK]))
+kontrol("4.3 duz: PEMBE hizli ciftin ustunde ama MAVI altinda -> NOTR",
+        seri[0] == "NÖTR")
 
-# Iki yon: dogrudan karsi yone gecis.
+# Duz iken tam kosullar.
+seri = takipci.series(ma([RL]))
+kontrol("4.4 duz: PEMBE uc cizginin de ustunde -> AL", seri[0] == "AL")
+seri = takipci.series(ma([RS]))
+kontrol("4.5 duz: MAVI en ustte + PEMBE en altta -> SAT", seri[0] == "SAT")
+
+# Varyantlar.
+seri = takipci.series(ma([RS]), side=1)
+kontrol("4.6 takipci_long SHORT diziliminde NOTR", seri[0] == "NÖTR")
+seri = takipci.series(ma([RL]), side=-1)
+kontrol("4.7 takipci_short LONG diziliminde NOTR", seri[0] == "NÖTR")
+seri = takipci.series(ma([RL]), side=1)
+kontrol("4.8 takipci_long LONG diziliminde AL", seri[0] == "AL")
+seri = takipci.series(ma([RS]), side=-1)
+kontrol("4.9 takipci_short SHORT diziliminde SAT", seri[0] == "SAT")
+
+# Iki yon: dogrudan karsi yone gecis (arada KAPAT yok).
 seri = takipci.series(ma([RS, RL]))
-kontrol("4.7 iki yon: SAT -> AL (dogrudan gecis)",
+kontrol("4.10 iki yon: SAT -> AL (dogrudan gecis)",
         seri == ["SAT", "AL"])
 seri = takipci.series(ma([RL, RS]))
-kontrol("4.8 iki yon: AL -> SAT (dogrudan gecis)",
+kontrol("4.11 iki yon: AL -> SAT (dogrudan gecis)",
         seri == ["AL", "SAT"])
-seri = takipci.series(ma([RS, RNEUT, RL]))
-kontrol("4.9 iki yon: SAT -> SAT-KAPAT -> AL",
-        seri == ["SAT", "SAT-KAPAT", "AL"])
+seri = takipci.series(ma([RS, RS_BANT, RS_CIK]))
+kontrol("4.12 iki yon: SAT -> SAT (bant) -> AL",
+        seri == ["SAT", "SAT", "AL"])
+seri = takipci.series(ma([RL, RL_BANT, RL_DUS]))
+kontrol("4.13 iki yon: AL -> AL (bant) -> SAT",
+        seri == ["AL", "AL", "SAT"])
+
+# Yalniz varyantlarda karsi kosul pozisyonu KAPATIR (ters yone gecmez).
+seri = takipci.series(ma([RL, RL_DUS]), side=1)
+kontrol("4.14 takipci_long: LONG kapanir, SHORT acilmaz",
+        seri == ["AL", "AL-KAPAT"])
+seri = takipci.series(ma([RS, RS_CIK]), side=-1)
+kontrol("4.15 takipci_short: SHORT kapanir, LONG acilmaz",
+        seri == ["SAT", "SAT-KAPAT"])
 
 # ==================================================================
 print("5) Yurutme: TAKIPCI iki yon acar (HULL fiyat onayi GEREKMEZ)")
@@ -188,6 +226,14 @@ p._algograf(100.0, "5m", "AL")
 p._algograf(100.0, "5m", "SAT")
 kontrol("5.7 SAT gelince LONG kapanip SHORT acilir",
         p.position is not None and p.position.side == SHORT
+        and len(p.trades) == 1)
+
+# Dogrudan yon degisimi: SHORT acikken AL -> kapat + LONG ac.
+p = trader("takipci")
+p._algograf(100.0, "5m", "SAT")
+p._algograf(100.0, "5m", "AL")
+kontrol("5.8 AL gelince SHORT kapanip LONG acilir",
+        p.position is not None and p.position.side == LONG
         and len(p.trades) == 1)
 
 # ==================================================================

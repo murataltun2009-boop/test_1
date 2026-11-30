@@ -2178,9 +2178,10 @@ class PaperTrader:
                 side=algograf.side_for_mode(self.mode),
                 prices=res.c)
 
-        # TAKIPCI (2026-11-29): MAVI (EMA50) en ustte ise SHORT; PEMBE
-        # (HULL9) MAVI'nin ustune cikinca VEYA YESIL+TURUNCU ustune
-        # cikinca LONG. Iki kuraldan hangisi gecerliyse ona gecis yapilir.
+        # TAKIPCI (2026-11-30): MAVI en ustte + PEMBE iki hizli cizginin
+        # (YESIL+TURUNCU) altinda -> SHORT; PEMBE hizli cifti yukari
+        # gecince SHORT kapanir, LONG acilir; hizli ciftin altina inince
+        # LONG kapanir, SHORT acilir (kapanis = digerinin acilisi).
         if takipci.is_takipci_mode(self.mode):
             return takipci.series(
                 res.ma_series,

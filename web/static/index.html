@@ -216,9 +216,9 @@
                 <option value="algograf_short">ALGO-GRAF - yalnız SHORT (giriş: MAVİ en üst / PEMBE en alt, EMA20 VWMA20'nin üstünde VE HULL SAT (fiyat HULL9 altında) birlikte; HULL NÖTR veya AL iken yeni SHORT açılmaz; kapatma: SHORT dizilimi bozulursa veya HULL AL olur olmaz (bar kapanışı beklenmeden) ya da net zarar zarar freni tutarına ulaşınca)</option>
               </optgroup>
               <optgroup label="— TAKİPÇİ (MAVİ/PEMBE çizgi kuralı, 5 dk) —">
-                <option value="takipci">TAKİPÇİ — iki yön (MAVİ en üstte → SHORT; PEMBE MAVİ veya YEŞİL+TURUNCU üstüne çıkınca → LONG; kural değişince kapat ve geç)</option>
-                <option value="takipci_long">TAKİPÇİ — yalnız LONG (PEMBE MAVİ'nin üstüne VEYA YEŞİL+TURUNCU üstüne çıkınca LONG aç; koşul bitince kapat)</option>
-                <option value="takipci_short">TAKİPÇİ — yalnız SHORT (MAVİ dört çizginin de üstünde iken SHORT aç/koru; mavi en üstten inince kapat)</option>
+                <option value="takipci">TAKİPÇİ — iki yön (MAVİ en üstte + PEMBE iki hızlı çizginin altında → SHORT; PEMBE iki hızlı çizgiyi yukarı kesince SHORT kapanır, LONG açılır; PEMBE iki hızlı çizginin altına inince LONG kapanır, SHORT açılır; kapanış = diğerinin açılışı)</option>
+                <option value="takipci_long">TAKİPÇİ — yalnız LONG (PEMBE MAVİ+TURUNCU+YEŞİL üstünde iken LONG aç/koru; PEMBE iki hızlı çizginin altına inince kapat)</option>
+                <option value="takipci_short">TAKİPÇİ — yalnız SHORT (MAVİ en üstte + PEMBE iki hızlı çizginin altında iken SHORT aç/koru; PEMBE iki hızlı çizgiyi yukarı kesince kapat)</option>
               </optgroup>
               <optgroup label="— Hareketli_Yeni (MA AL/SAT/NÖTR sayımı, 5 dk) —">
                 <option value="hareketli_yeni">Hareketli_Yeni — iki yön (15 MA AL/SAT/NÖTR sayımı; AL>SAT&NÖTR → LONG; SAT>AL&NÖTR → SHORT; kapatma: AL≤NÖTR|SAT veya SAT≤NÖTR|AL; HULL çıkış)</option>
@@ -382,6 +382,6 @@ window.addEventListener("error", function (e) {
   box.textContent = "JS HATA: " + msg;
 });
 </script>
-<script src="/static/app.js?v=59"></script>
+<script src="/static/app.js?v=60"></script>
 </body>
 </html>

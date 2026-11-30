@@ -552,7 +552,7 @@ def create_app(service: MarketService, store: SignalStore,
                 f"· koruyucu stop "
                 f"%{paper.algo_sl*100:.2f} (acil çıkış) · tüm aç/kapa "
                 f"LIMIT (maker; koruyucu stop hariç){dur}")
-        # TAKİPÇİ (2026-11-29): MAVİ/PEMBE çizgi kuralı.
+        # TAKİPÇİ (2026-11-30): MAVİ/PEMBE çizgi kuralı.
         if takipci.is_takipci_mode(data.get("mode")) and \
                 takipci.is_takipci_mode(paper.mode):
             dur = "" if paper.running else \
@@ -567,13 +567,17 @@ def create_app(service: MarketService, store: SignalStore,
                 "info", "simulator",
                 f"TAKİPÇİ aktif — sembol {paper.symbol} · varyant: "
                 f"{_varyant} · çizgiler: PEMBE=HULL9, MAVİ=EMA50, "
-                f"YEŞİL=VWMA20, TURUNCU=EMA20 · SHORT: MAVİ dört "
-                f"çizginin de üstünde (mavi en üstte) olduğu sürece "
-                f"açık kalır · LONG: PEMBE MAVİ'nin üstüne çıkınca VEYA "
-                f"PEMBE YEŞİL+TURUNCU üstüne çıkınca açılır · iki kuraldan "
-                f"hangisi geçerliyse mevcut pozisyon kapatılıp ona geçilir "
-                f"· ikisi de yoksa NÖTR (nakitte bekle) · TP yok — yön "
-                f"karşı kural geçerli olana kadar tutulur · kâr bankası: "
+                f"YEŞİL=VWMA20, TURUNCU=EMA20 · SHORT: MAVİ en üstte ve "
+                f"PEMBE iki hızlı çizginin (YEŞİL+TURUNCU) altında olduğu "
+                f"sürece açık kalır · PEMBE iki hızlı çizgiyi de yukarı "
+                f"kesince SHORT kapanır ve AYNI ANDA LONG açılır · LONG: "
+                f"PEMBE MAVİ+TURUNCU+YEŞİL üstünde olduğu sürece açık "
+                f"kalır · PEMBE iki hızlı çizginin de altına inince LONG "
+                f"kapanır ve AYNI ANDA SHORT açılır · iki hızlı çizgi "
+                f"arasındaki bantta mevcut yön korunur (titreme yok) · "
+                f"bir pozisyonun kapanışı diğerinin açılışıdır · düz iken "
+                f"koşullar yoksa NÖTR (bekle) · TP yok — yön karşı kesişime "
+                f"kadar tutulur · kâr bankası: "
                 f"açık kâr {paper.algo_bank_usd:.2f}$'a ulaşınca NET kârın "
                 f"tamamı cüzdana yazılır ve aynı yönde aynı ana para × "
                 f"kaldıraç notional ile ANINDA yeniden girilir "
@@ -861,7 +865,7 @@ def create_app(service: MarketService, store: SignalStore,
                 f"· koruyucu stop "
                 f"%{paper.algo_sl*100:.2f} (acil çıkış) · tüm aç/kapa "
                 f"LIMIT (maker; koruyucu stop hariç){dur}")
-        # TAKİPÇİ (2026-11-29): MAVİ/PEMBE çizgi kuralı.
+        # TAKİPÇİ (2026-11-30): MAVİ/PEMBE çizgi kuralı.
         if takipci.is_takipci_mode(data.get("mode")) and \
                 takipci.is_takipci_mode(paper.mode):
             dur = "" if paper.running else \
@@ -876,13 +880,17 @@ def create_app(service: MarketService, store: SignalStore,
                 "info", "simulator",
                 f"TAKİPÇİ aktif — sembol {paper.symbol} · varyant: "
                 f"{_varyant} · çizgiler: PEMBE=HULL9, MAVİ=EMA50, "
-                f"YEŞİL=VWMA20, TURUNCU=EMA20 · SHORT: MAVİ dört "
-                f"çizginin de üstünde (mavi en üstte) olduğu sürece "
-                f"açık kalır · LONG: PEMBE MAVİ'nin üstüne çıkınca VEYA "
-                f"PEMBE YEŞİL+TURUNCU üstüne çıkınca açılır · iki kuraldan "
-                f"hangisi geçerliyse mevcut pozisyon kapatılıp ona geçilir "
-                f"· ikisi de yoksa NÖTR (nakitte bekle) · TP yok — yön "
-                f"karşı kural geçerli olana kadar tutulur · kâr bankası: "
+                f"YEŞİL=VWMA20, TURUNCU=EMA20 · SHORT: MAVİ en üstte ve "
+                f"PEMBE iki hızlı çizginin (YEŞİL+TURUNCU) altında olduğu "
+                f"sürece açık kalır · PEMBE iki hızlı çizgiyi de yukarı "
+                f"kesince SHORT kapanır ve AYNI ANDA LONG açılır · LONG: "
+                f"PEMBE MAVİ+TURUNCU+YEŞİL üstünde olduğu sürece açık "
+                f"kalır · PEMBE iki hızlı çizginin de altına inince LONG "
+                f"kapanır ve AYNI ANDA SHORT açılır · iki hızlı çizgi "
+                f"arasındaki bantta mevcut yön korunur (titreme yok) · "
+                f"bir pozisyonun kapanışı diğerinin açılışıdır · düz iken "
+                f"koşullar yoksa NÖTR (bekle) · TP yok — yön karşı kesişime "
+                f"kadar tutulur · kâr bankası: "
                 f"açık kâr {paper.algo_bank_usd:.2f}$'a ulaşınca NET kârın "
                 f"tamamı cüzdana yazılır ve aynı yönde aynı ana para × "
                 f"kaldıraç notional ile ANINDA yeniden girilir "
