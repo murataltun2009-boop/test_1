@@ -579,13 +579,15 @@ def create_app(service: MarketService, store: SignalStore,
                 f"koşullar yoksa NÖTR (bekle) · TP yok — yön karşı kesişime "
                 f"kadar tutulur · kâr bankası: "
                 f"açık kâr {paper.algo_bank_usd:.2f}$'a ulaşınca NET kârın "
-                f"tamamı cüzdana yazılır ve aynı yönde aynı ana para × "
-                f"kaldıraç notional ile ANINDA yeniden girilir "
-                f"(0 = kapalı) · zarar freni: net zarar "
+                f"tamamı cüzdana yazılır; sonra ANINDA dönülmez, PEMBE "
+                f"tekrar hızlı bandı kesene (taze sinyal) kadar beklenir "
+                f"(0 = kapalı) · girişe ve banka dönüşüne koruyucu stop = "
+                f"{paper.takipci_sl_atr:g}×ATR (≈ bir banka adımı, "
+                f"LIMIT/maker); yerse aynı yöne kural sıfırlanana kadar "
+                f"girilmez · zarar freni: net zarar "
                 f"{paper.algo_loss_usd:.2f}$'a ulaşınca kapanır; sonrası "
                 f"'Min. bekleme' kadar yeni giriş yok "
-                f"(0 = bekleme yok) · koruyucu stop KAPALI · tüm aç/kapa "
-                f"LIMIT (maker){dur}")
+                f"(0 = bekleme yok) · tüm aç/kapa LIMIT (maker){dur}")
         # HAREKETLİ_YENİ (2026-11-28): 15 MA AL/SAT/NÖTR sayımı kuralı.
         # hareketli_yeni = iki yon, hareketli_yeni_long = yalniz LONG,
         # hareketli_yeni_short = yalniz SHORT.
@@ -892,13 +894,15 @@ def create_app(service: MarketService, store: SignalStore,
                 f"koşullar yoksa NÖTR (bekle) · TP yok — yön karşı kesişime "
                 f"kadar tutulur · kâr bankası: "
                 f"açık kâr {paper.algo_bank_usd:.2f}$'a ulaşınca NET kârın "
-                f"tamamı cüzdana yazılır ve aynı yönde aynı ana para × "
-                f"kaldıraç notional ile ANINDA yeniden girilir "
-                f"(0 = kapalı) · zarar freni: net zarar "
+                f"tamamı cüzdana yazılır; sonra ANINDA dönülmez, PEMBE "
+                f"tekrar hızlı bandı kesene (taze sinyal) kadar beklenir "
+                f"(0 = kapalı) · girişe ve banka dönüşüne koruyucu stop = "
+                f"{paper.takipci_sl_atr:g}×ATR (≈ bir banka adımı, "
+                f"LIMIT/maker); yerse aynı yöne kural sıfırlanana kadar "
+                f"girilmez · zarar freni: net zarar "
                 f"{paper.algo_loss_usd:.2f}$'a ulaşınca kapanır; sonrası "
                 f"'Min. bekleme' kadar yeni giriş yok "
-                f"(0 = bekleme yok) · koruyucu stop KAPALI · tüm aç/kapa "
-                f"LIMIT (maker){dur}")
+                f"(0 = bekleme yok) · tüm aç/kapa LIMIT (maker){dur}")
         # HAREKETLİ_YENİ (2026-11-28): 15 MA AL/SAT/NÖTR sayımı kuralı.
         # hareketli_yeni = iki yon, hareketli_yeni_long = yalniz LONG,
         # hareketli_yeni_short = yalniz SHORT.

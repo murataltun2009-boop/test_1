@@ -1444,12 +1444,14 @@ if ("serviceWorker" in navigator) {
           + "iken koşullar yoksa NÖTR (bekle); TP yok — yön karşı "
           + "kesişime kadar tutulur; kâr bankası: "
           + "açık kâr " + (parseFloat(el.pAlgoBank.value) || 10)
-          + "$'a ulaşınca NET kârın tamamı cüzdana yazılır ve aynı "
-          + "yönde aynı ana para × kaldıraç notional ile ANINDA yeniden "
-          + "girilir; zarar freni: net zarar "
+          + "$'a ulaşınca NET kârın tamamı cüzdana yazılır; sonra ANINDA "
+          + "dönülmez, PEMBE tekrar hızlı bandı kesene (taze sinyal) kadar "
+          + "beklenir; girişe ve banka dönüşüne koruyucu stop = 0,75×ATR "
+          + "(≈ bir banka adımı, LIMIT/maker) kurulur, yerse aynı yöne "
+          + "kural sıfırlanana kadar girilmez; zarar freni: net zarar "
           + (parseFloat(el.pAlgoLoss.value) || 0) + "$'a ulaşınca kapanır, "
           + "sonrası 'Min. bekleme' kadar yeni giriş yok (0 = bekleme yok); "
-          + "koruyucu stop KAPALI; tüm aç/kapa LIMIT (maker)"
+          + "tüm aç/kapa LIMIT (maker)"
         : "") +
       (tik
         ? " · TİK yıldız kuralı: yeşil yıldız→LONG, kırmızı yıldız→"

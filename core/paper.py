@@ -626,6 +626,16 @@ class PaperTrader:
             getattr(config, "PAPER_ALGOGRAF_LOSS_USD", 5.0))
         self.algo_loss_pause_ms = float(
             getattr(config, "PAPER_ALGOGRAF_LOSS_PAUSE_MS", 60_000))
+        # TAKİPÇİ flip kaybı düzeltmesi (2026-12-02):
+        #   * bank_reentry: "wait" -> kâr bankasından sonra taze sinyal
+        #     beklenir ("immediate" = eski anında dönüş davranışı).
+        #   * sl_atr: girişe kurulan LIMIT koruyucu stop (ATR katı;
+        #     0 = kapalı). Banka +10$ iken flip kaybı -30…-45$ oluyordu.
+        self.takipci_bank_reentry = str(
+            getattr(config, "PAPER_TAKIPCI_BANK_REENTRY",
+                    "immediate")).strip().lower()
+        self.takipci_sl_atr = float(
+            getattr(config, "PAPER_TAKIPCI_SL_ATR", 0.0))
         # Zarar freni sonrasi bekleme bitis ani (ms).
         self._algo_loss_pause_until = 0.0
         # Stop sonrasi ayni yonde yeniden giris kilidi (LONG/SHORT/"").
@@ -759,6 +769,13 @@ class PaperTrader:
             # degisir; arayuzden mod secimi stopu kapatmaz).
             self.algo_sl = float(getattr(config, "PAPER_ALGOGRAF_SL",
                                          self.algo_sl))
+        if takipci.is_takipci_mode(self.mode):
+            # TAKİPÇİ koruma ayarları da config'ten taze okunur.
+            self.takipci_sl_atr = float(getattr(
+                config, "PAPER_TAKIPCI_SL_ATR", self.takipci_sl_atr))
+            self.takipci_bank_reentry = str(getattr(
+                config, "PAPER_TAKIPCI_BANK_REENTRY",
+                self.takipci_bank_reentry)).strip().lower()
         if hareketli_yeni.is_mode(self.mode):
             # HAREKETLİ_YENİ ayarları: TAKİPÇİ ile aynı davranış
             # Kâr bankası, zarar freni, Min. bekleme
@@ -1248,7 +1265,7 @@ class PaperTrader:
                 or takipci.is_takipci_mode(self.mode) \
                 or hareketli_yeni.is_mode(self.mode):
             return self._algograf(price, timeframe, signal,
-                                  bar_low, bar_high, hull_ma)
+                                  bar_low, bar_high, hull_ma, candles)
 
         # 1) likidasyon kontrolu
         p = self.position
@@ -2724,11 +2741,24 @@ class PaperTrader:
         if ms > 0:
             self._algo_loss_pause_until = self._algo_simdi_ms() + ms
 
+    def _takipci_stop_fiyat(self, side: str, price: float,
+                            atr_pct: Optional[float]) -> float:
+        """TAKİPÇİ LIMIT koruyucu stop seviyesi (0 = stop yok).
+
+        Mesafe = fiyat × ATR% × `takipci_sl_atr` (en az %0,15).
+        Girişte ve banka sonrası yeniden girişte aynı kural.
+        """
+        if self.takipci_sl_atr <= 0 or not atr_pct or price <= 0:
+            return 0.0
+        d = max(price * float(atr_pct) * self.takipci_sl_atr, price * 0.0015)
+        return price - d if side == LONG else price + d
+
     def _algograf(self, price: float, timeframe: str,
                   signal: Optional[str],
                   bar_low: Optional[float] = None,
                   bar_high: Optional[float] = None,
-                  hull_ma: Optional[float] = None) -> Optional[str]:
+                  hull_ma: Optional[float] = None,
+                  candles: Optional[list] = None) -> Optional[str]:
         """ALGO-GRAF / TAKİPÇİ yürütücüsü (2026-11-13, kullanici kurali).
 
         Karar `core/algograf.py` (ALGO-GRAF) veya `core/takipci.py`
@@ -2760,16 +2790,36 @@ class PaperTrader:
         eklenir. Stop sonrasi kural sifirlanana (AL/SAT disina cikana)
         kadar ayni yonde yeni giris yapilmaz.
 
+        TAKİPÇİ FLIP KAYBİ DUZELTMESI (kullanici onayi 2026-12-02):
+        canli 15m olcumunde 5 buyuk kaybin tamami "kar bankasi (+10$)
+        sonrasi AYNI yonde aninda yeniden giris -> tepe/dip donusu"
+        kalibindaydi (banka +10$, flip -30…-45$). Iki kural eklendi,
+        ikisi de config ile kapatilabilir:
+          * `takipci_bank_reentry="wait"`: banka sonrasi aninda donulmez;
+            PEMBE tekrar hizli bandi kesene (taze AL/SAT) kadar beklenir.
+            `"immediate"` eski davranistir.
+          * `takipci_sl_atr>0`: giris/banka-donusu fiyatindan ATR × kat
+            kadar LIMIT (maker) koruyucu stop. Stop yerse ayni yone
+            kural sifirlanana kadar girilmez.
+        Olcum (15m BTCUSDT): 12-01 -26,59$ -> +40,80$; 15 gun -579$ ->
+        +120$; 60 gun -839$ -> -78$; en buyuk tek kayip -113$ -> -28$.
+
         Ac/kapa LIMIT (maker) sayilir: sinyal girisleri, kapanislari,
-        HULL ters durum kapanisi ve zarar freni makere; yalnizca
-        koruyucu stop market (taker) sayilir. Boylece komisyon duser
-        (2026-11-23 kullanici istegi). Bar ici dip/zirve yalnizca geriye
-        donuk testte verilir.
+        HULL ters durum kapanisi, zarar freni ve TAKİPÇİ koruyucu stop
+        makere; yalnizca ALGO-GRAF koruyucu stopu market (taker)
+        sayilir. Boylece komisyon duser (2026-11-23 kullanici istegi).
+        Bar ici dip/zirve yalnizca geriye donuk testte verilir.
         """
         lab = str(signal or "").strip()
         p = self.position
+        tk_mode = takipci.is_takipci_mode(self.mode)
+        # TAKİPÇİ koruyucu stopu ATR tabanli: son KAPANMIS barlarin
+        # ATR'si / fiyat. Mumlar yoksa (dogrudan cagri) stop kurulmaz.
+        tk_atr = None
+        if tk_mode and self.takipci_sl_atr > 0 and candles:
+            tk_atr = _atr_pct(candles)
         # Gunluk/islem nedeni etiketi: mod ailesine gore.
-        ad = "TAKİPÇİ" if takipci.is_takipci_mode(self.mode) else "ALGO-GRAF"
+        ad = "TAKİPÇİ" if tk_mode else "ALGO-GRAF"
 
         # ---- 0) ZARAR FRENI SONRASI BEKLEME (varsayilan 1 dk) ----
         # Fren bir pozisyonu kapattiysa `_algo_loss_pause_until` ileri
@@ -2779,28 +2829,46 @@ class PaperTrader:
             return None
 
         # ---- 1) KORUYUCU STOP ------------------------------------
-        # TAKIPCI'de koruyucu stop YOKTUR: cikis kuraldan (PEMBE'nin
-        # EMA20/VWMA20'ye degmesi) veya zarar freninden gelir.
-        if p is not None and p.stop_price > 0 and self.algo_sl > 0 \
-                and not takipci.is_takipci_mode(self.mode):
-            if p.side == LONG:
-                vurdu = price <= p.stop_price or (
-                    bar_low is not None and bar_low <= p.stop_price)
-            else:
-                vurdu = price >= p.stop_price or (
-                    bar_high is not None and bar_high >= p.stop_price)
-            if vurdu:
-                # GAP: fiyat stop'un otesindeyse dolum anlik fiyattan
-                # (daha kotu); degilse stop seviyesinden.
-                cikis = (min(p.stop_price, price) if p.side == LONG
-                         else max(p.stop_price, price))
-                yon = p.side
-                self._close(cikis, "ALGO-GRAF: koruyucu stop "
-                            f"({_px(p.stop_price)})", timeframe)
-                # Ayni yonde yeniden giris kilidi: kural sifirlanana
-                # kadar bekle (stop->tekrar stop dongusunu onler).
-                self._algo_stop_kilit = yon
-                return "ALGO-GRAF: koruyucu stop — pozisyon kapandi"
+        # ALGO-GRAF: `algo_sl` (yuzde, market/taker).
+        # TAKİPÇİ: `takipci_sl_atr` (ATR kati, LIMIT/maker) — 2026-12-02.
+        # Ikisi de 0 ise stop yoktur; cikis yalnizca kuraldan gelir.
+        if p is not None and p.stop_price > 0:
+            if tk_mode and self.takipci_sl_atr > 0:
+                if p.side == LONG:
+                    vurdu = price <= p.stop_price or (
+                        bar_low is not None and bar_low <= p.stop_price)
+                else:
+                    vurdu = price >= p.stop_price or (
+                        bar_high is not None and bar_high >= p.stop_price)
+                if vurdu:
+                    cikis = (min(p.stop_price, price) if p.side == LONG
+                             else max(p.stop_price, price))
+                    yon = p.side
+                    self._close(cikis, f"{ad}: koruyucu stop "
+                                f"({_px(p.stop_price)}, LIMIT)", timeframe,
+                                maker=True)
+                    self._algo_stop_kilit = yon
+                    return (f"{ad}: koruyucu stop — pozisyon kapandi "
+                            f"({_px(p.stop_price)})")
+            elif self.algo_sl > 0 and not tk_mode:
+                if p.side == LONG:
+                    vurdu = price <= p.stop_price or (
+                        bar_low is not None and bar_low <= p.stop_price)
+                else:
+                    vurdu = price >= p.stop_price or (
+                        bar_high is not None and bar_high >= p.stop_price)
+                if vurdu:
+                    # GAP: fiyat stop'un otesindeyse dolum anlik fiyattan
+                    # (daha kotu); degilse stop seviyesinden.
+                    cikis = (min(p.stop_price, price) if p.side == LONG
+                             else max(p.stop_price, price))
+                    yon = p.side
+                    self._close(cikis, "ALGO-GRAF: koruyucu stop "
+                                f"({_px(p.stop_price)})", timeframe)
+                    # Ayni yonde yeniden giris kilidi: kural sifirlanana
+                    # kadar bekle (stop->tekrar stop dongusunu onler).
+                    self._algo_stop_kilit = yon
+                    return "ALGO-GRAF: koruyucu stop — pozisyon kapandi"
 
         # ---- 2) HULL TERS DURUMUNDA KAPATMA (2026-11-21/23/24) -----------
         # Kural: HULL satiri LONG'da "SAT" (fiyat HULL9 alti), SHORT'ta "AL"
@@ -2937,6 +3005,15 @@ class PaperTrader:
                 self._close(fiyat, f"{ad}: kâr bankası "
                             f"({net:+,.2f}$ cüzdana)", timeframe, maker=True)
                 self.banked_profit += max(0.0, net)
+                # TAKİPÇİ (2026-12-02): banka sonrası ANINDA dönüş yerine
+                # taze sinyal bekle. `_algo_stop_kilit` tam bunu yapar:
+                # kural o yönden çıkınca (AL/SAT dışına) kendiliğinden düşer.
+                if tk_mode and self.takipci_bank_reentry == "wait":
+                    self._algo_stop_kilit = yon
+                    self._emit("trade",
+                               f"{ad}: kâr bankalandı {net:+,.2f}$ · "
+                               "taze sinyal bekleniyor (anında dönüş yok)")
+                    break
                 if notional_once <= 0:
                     break
                 # Aynı yönde, AYNI ana para × kaldıraç notional ile dön.
@@ -2946,9 +3023,12 @@ class PaperTrader:
                 yeni = self.position
                 if yeni is None:
                     break
-                # TAKİPÇİ'de koruyucu stop YOKTUR.
-                if self.algo_sl > 0 \
-                        and not takipci.is_takipci_mode(self.mode):
+                # TAKİPÇİ stopu LIMIT/maker (ATR tabanli), ALGO-GRAF
+                # stopu yuzde + market.
+                if tk_mode:
+                    yeni.stop_price = self._takipci_stop_fiyat(
+                        yon, fiyat, tk_atr)
+                elif self.algo_sl > 0:
                     yeni.stop_price = (fiyat * (1.0 - self.algo_sl)
                                        if yon == LONG
                                        else fiyat * (1.0 + self.algo_sl))
@@ -2993,9 +3073,12 @@ class PaperTrader:
                             timeframe, maker=True)
             self._open(LONG, price, f"{ad}: cizgi dizilimi LONG",
                        timeframe, maker=True)
-            if self.position is not None and self.algo_sl > 0 \
-                    and not takipci.is_takipci_mode(self.mode):
-                self.position.stop_price = price * (1.0 - self.algo_sl)
+            if self.position is not None:
+                if tk_mode:
+                    self.position.stop_price = self._takipci_stop_fiyat(
+                        LONG, price, tk_atr)
+                elif self.algo_sl > 0:
+                    self.position.stop_price = price * (1.0 - self.algo_sl)
             return f"{ad}: LONG acildi (maker)"
 
         if lab in ("SAT", "GÜÇLÜ SAT"):
@@ -3021,9 +3104,12 @@ class PaperTrader:
                             timeframe, maker=True)
             self._open(SHORT, price, f"{ad}: cizgi dizilimi SHORT",
                        timeframe, maker=True)
-            if self.position is not None and self.algo_sl > 0 \
-                    and not takipci.is_takipci_mode(self.mode):
-                self.position.stop_price = price * (1.0 + self.algo_sl)
+            if self.position is not None:
+                if tk_mode:
+                    self.position.stop_price = self._takipci_stop_fiyat(
+                        SHORT, price, tk_atr)
+                elif self.algo_sl > 0:
+                    self.position.stop_price = price * (1.0 + self.algo_sl)
             return f"{ad}: SHORT acildi (maker)"
 
         if lab in ("AL-KAPAT", "SAT-KAPAT", "NÖTR"):

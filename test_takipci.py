@@ -16,10 +16,13 @@ Kullanıcı kuralı (5 dk, 4 çizgi — EMA200/SMA200 kullanılmaz):
   * Varyantlar: takipci (iki yön), takipci_long, takipci_short.
   * Zarar freni: net zarar 5$ (varsayılan) -> kapanır; sonrası "Min.
     bekleme" kadar yeni giriş yok (0 = bekleme yok).
-  * Kâr bankası: açık kâr eşiğe ulaşınca kapanır, NET kârın tamamı
-    cüzdana yazılır ve aynı yönde, aynı ana para × kaldıraç notional ile
-    ANINDA yeniden açılır.
-  * Koruyucu stop TAKİPÇİ'de kapalıdır.
+  * Kâr bankası (2026-12-02): eşikte kapanır, NET kâr cüzdana yazılır.
+    Varsayılan `PAPER_TAKIPCI_BANK_REENTRY="wait"`: ANINDA dönülmez,
+    PEMBE tekrar hızlı bandı kesene (taze AL/SAT) kadar beklenir.
+    "immediate" eski davranıştır (aynı notional ile anında yeniden aç).
+  * Koruyucu stop (2026-12-02): `PAPER_TAKIPCI_SL_ATR=0.75` -> girişe
+    ATR × 0,75 mesafede LIMIT (maker) stop; stop sonrası aynı yöne kural
+    sıfırlanana kadar girilmez. 0 = kapalı.
   * Tüm aç/kapa LIMIT (maker).
 
 Çalıştırma:
@@ -73,6 +76,15 @@ def trader(mode="takipci"):
     p.running = True
     p._quiet = True
     return p
+
+
+def mumlar(n=20, high=100.2, low=99.8, close=100.0):
+    """ATR testi icin kapanmis mumlar (ATR% = %0,4)."""
+    from core.binance_client import Candle
+    return [Candle(open_time=i * 300000, open=close, high=high, low=low,
+                   close=close, volume=1.0,
+                   close_time=i * 300000 + 1, closed=True)
+            for i in range(n)]
 
 
 # Hazır dizilimler (fiyat ~100):
@@ -206,7 +218,8 @@ kontrol("5.1 AL -> LONG acildi",
         p.position is not None and p.position.side == LONG)
 kontrol("5.2 notional ana para x kaldiraç (tk_fraction ile)",
         abs(p.position.notional - 4000.0) < 1e-6)
-kontrol("5.3 TAKIPCI'de koruyucu stop YOK", p.position.stop_price == 0.0)
+kontrol("5.3 mum yoksa TAKIPCI stopu kurulmaz (ATR bilinmiyor)",
+        p.position.stop_price == 0.0)
 
 p = trader("takipci")
 p._algograf(100.0, "5m", "SAT")
@@ -261,22 +274,41 @@ kontrol("6.5 Min. bekleme 3 -> yeni giris engellendi",
         and p._algo_loss_pause_until > p._algo_simdi_ms())
 
 # ==================================================================
-print("7) Kâr bankasi: kapat, NET kâri cüzdana yaz, AYNI yonde yeniden ac")
+print("7) Kâr bankasi: kapat, NET kâri cüzdana yaz, taze sinyal bekle")
 p = trader("takipci")
 p.algo_bank_usd = 10.0
 p.min_hold_bars = 0
 p._algograf(100.0, "5m", "AL")
 bakiye0 = p.balance
 p._algograf(100.25, "5m", "AL", None, 100.30)
-kontrol("7.1 esik -> pozisyon kapanip AYNI yonde yeniden acildi",
-        p.position is not None and p.position.side == LONG
-        and len(p.trades) == 1)
+kontrol("7.1 esik -> pozisyon kapandi, ANINDA donus YOK",
+        p.position is None and len(p.trades) == 1)
 kontrol("7.2 net kar cüzdana yazildi",
         p.banked_profit > 0.0 and p.balance > bakiye0)
-kontrol("7.3 yeniden giris ana para x kaldiraç notional (4000)",
-        abs(p.position.notional - 4000.0) < 1e-6)
-kontrol("7.4 yeni esik taze algo_bank_usd",
+kontrol("7.3 ayni yone giris kilidi (taze sinyal beklenir)",
+        p._algo_stop_kilit == LONG)
+p._algograf(100.30, "5m", "AL", None, 100.40)
+kontrol("7.4 sinyal hala AL iken yeniden giris yok", p.position is None)
+p._algograf(100.30, "5m", "NÖTR")
+p._algograf(100.30, "5m", "AL")
+kontrol("7.5 taze AL -> yeniden giris (ana para x kaldiraç)",
+        p.position is not None and p.position.side == LONG
+        and abs(p.position.notional
+                / (p.balance + p.position.fee_open) - 4.0) < 1e-9)
+p._algograf(100.30, "5m", "AL", None, 100.35)
+kontrol("7.6 yeni esik taze algo_bank_usd",
         abs(p.position.bank_next_usd - 10.0) < 1e-9)
+
+# Eski davranis: "immediate" -> banka sonrasi ayni yonde aninda doner.
+p = trader("takipci")
+p.takipci_bank_reentry = "immediate"
+p.algo_bank_usd = 10.0
+p.min_hold_bars = 0
+p._algograf(100.0, "5m", "AL")
+p._algograf(100.25, "5m", "AL", None, 100.30)
+kontrol("7.7 immediate: banka sonrasi aninda yeniden acilir",
+        p.position is not None and p.position.side == LONG
+        and len(p.trades) == 1)
 
 # ==================================================================
 print("8) Kural kapanisi ve Min. bekleme")
@@ -299,6 +331,46 @@ p._algograf(100.0, "5m", "SAT")
 p._algograf(99.5, "5m", "SAT-KAPAT")
 kontrol("8.4 Min. bekleme 0 -> kapanistan sonra bekleme yok",
         p._algo_loss_pause_until <= p._algo_simdi_ms())
+
+# ==================================================================
+print("9) Koruyucu stop (ATR tabanli, LIMIT/maker)")
+p = trader("takipci")
+p.algo_bank_usd = 0.0
+p.min_hold_bars = 0
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+kontrol("9.1 giriste stop kuruldu (ATR%0,4 x 0,75 = 0,30)",
+        p.position is not None
+        and abs(p.position.stop_price - 99.7) < 1e-6)
+kontrol("9.2 stop LIMIT: pozisyon 99,6'da kapanir",
+        p._algograf(99.6, "5m", "AL", 99.6, 100.0, None, mumlar())
+        is not None and p.position is None and len(p.trades) == 1)
+t = p.trades[0]
+kontrol("9.3 stop cikisi MAKER komisyonlu",
+        abs(t.fee_close - 99.6 * t.qty * p.maker_rate) < 1e-6)
+kontrol("9.4 stop sonrasi ayni yone kilit",
+        p._algo_stop_kilit == LONG)
+p._algograf(99.6, "5m", "AL", None, 100.0, None, mumlar())
+kontrol("9.5 kilit acilmadan yeni LONG yok", p.position is None)
+p._algograf(99.6, "5m", "NÖTR")
+p._algograf(99.6, "5m", "AL", None, None, None, mumlar())
+kontrol("9.6 kural sifirlaninca yeniden girer",
+        p.position is not None and p.position.side == LONG)
+
+p = trader("takipci")
+p.algo_bank_usd = 0.0
+p.min_hold_bars = 0
+p._algograf(100.0, "5m", "SAT", None, None, None, mumlar())
+kontrol("9.7 SHORT stopu ustte (100,30)",
+        p.position is not None
+        and abs(p.position.stop_price - 100.3) < 1e-6)
+p._algograf(100.4, "5m", "SAT", 100.0, 100.4, None, mumlar())
+kontrol("9.8 SHORT stopu tetiklendi", p.position is None)
+
+p = trader("takipci")
+p.takipci_sl_atr = 0.0
+p.min_hold_bars = 0
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+kontrol("9.9 SL_ATR=0 -> stop kapali", p.position.stop_price == 0.0)
 
 # ==================================================================
 print()

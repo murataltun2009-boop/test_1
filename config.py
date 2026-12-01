@@ -333,6 +333,20 @@ PAPER_ALGOGRAF_LOSS_USD = 5.0
 PAPER_ALGOGRAF_LOSS_PAUSE_MS = 60000
 PAPER_TAKIPCI_TOUCH = 0.0
 
+# --- TAKİPÇİ flip kaybı düzeltmesi (2026-12-02) -----------------------
+# Ölçüm (15m BTCUSDT, 1000$, 10x, %80, maker):
+#   12-01 canlı gün -26,59$ -> +40,80$;  son 15 gün -579$ -> +120$;
+#   son 60 gün -839$ -> -78$;  en büyük tek kayıp -113$ -> -28$.
+# Sebep: kâr bankası (+10$) sonrası AYNI yönde ANINDA yeniden giriş,
+# taze kesişim beklemeden tam tepe/dipte pozisyon açıyordu.
+#
+# BANK_REENTRY: "wait" = banka sonrası taze AL/SAT (PEMBE tekrar hızlı
+#   bandı kessin) beklenir. "immediate" = eski davranış (anında dönüş).
+PAPER_TAKIPCI_BANK_REENTRY = "wait"
+# SL_ATR: girişe kurulan koruyucu stop = ATR × bu kat (0 = kapalı).
+#   0,75 ≈ %0,28-0,30 (bir banka adımı). LIMIT (maker) çıkış sayılır.
+PAPER_TAKIPCI_SL_ATR = 0.75
+
 # --- Eksik kalan uretim sabitleri (2026-11-29 geri yuklendi) ----------
 # config.py yeniden yazilirken bu degerler dusmustu; paper.py / service.py
 # bunlari DOGRUDAN okudugu icin eksikken canli akis ve testler hata veriyordu.
