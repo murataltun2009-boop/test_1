@@ -16,13 +16,16 @@ Kullanıcı kuralı (5 dk, 4 çizgi — EMA200/SMA200 kullanılmaz):
   * Varyantlar: takipci (iki yön), takipci_long, takipci_short.
   * Zarar freni: net zarar 5$ (varsayılan) -> kapanır; sonrası "Min.
     bekleme" kadar yeni giriş yok (0 = bekleme yok).
-  * Kâr bankası (2026-12-02): eşikte kapanır, NET kâr cüzdana yazılır.
-    Varsayılan `PAPER_TAKIPCI_BANK_REENTRY="wait"`: ANINDA dönülmez,
-    PEMBE tekrar hızlı bandı kesene (taze AL/SAT) kadar beklenir.
-    "immediate" eski davranıştır (aynı notional ile anında yeniden aç).
-  * Koruyucu stop (2026-12-02): `PAPER_TAKIPCI_SL_ATR=0.75` -> girişe
-    ATR × 0,75 mesafede LIMIT (maker) stop; stop sonrası aynı yöne kural
-    sıfırlanana kadar girilmez. 0 = kapalı.
+  * Kâr bankası (2026-12-02/03): eşikte kapanır, NET kâr cüzdana yazılır.
+    Varsayılan `PAPER_TAKIPCI_BANK_REENTRY="wait1"`: banka sonrası 1 bar
+    beklenir; sinyal hâlâ aynıysa AYNI yönde devam edilir. "wait" =
+    sinyal değişene kadar bekle (trendde takılır), "immediate" = anında.
+  * Koruyucu stop (2026-12-02/03): `PAPER_TAKIPCI_SL_ATR=1.75` -> girişe
+    ATR × 1,75 mesafede LIMIT (maker) stop; her yeni girişte tazelenir.
+    0,75 çok dardı (normal geri çekilmede stop oluyordu).
+  * Stop sonrası devam (2026-12-03): `STOP_REENTRY_BARS=3` + fiyat
+    stoplanan girişin `STOP_CONFIRM_ATR=0.75` ATR ötesine geçince aynı
+    yönde yeniden girer. Varsayılan 0 = KAPALI (gerçek backtest'te churn).
   * Tüm aç/kapa LIMIT (maker).
 
 Çalıştırma:
@@ -274,7 +277,7 @@ kontrol("6.5 Min. bekleme 3 -> yeni giris engellendi",
         and p._algo_loss_pause_until > p._algo_simdi_ms())
 
 # ==================================================================
-print("7) Kâr bankasi: kapat, NET kâri cüzdana yaz, taze sinyal bekle")
+print("7) Kâr bankasi: kapat, NET kâri cüzdana yaz, kisa teyitle devam")
 p = trader("takipci")
 p.algo_bank_usd = 10.0
 p.min_hold_bars = 0
@@ -285,10 +288,11 @@ kontrol("7.1 esik -> pozisyon kapandi, ANINDA donus YOK",
         p.position is None and len(p.trades) == 1)
 kontrol("7.2 net kar cüzdana yazildi",
         p.banked_profit > 0.0 and p.balance > bakiye0)
-kontrol("7.3 ayni yone giris kilidi (taze sinyal beklenir)",
+kontrol("7.3 ayni yone giris kilidi (1 bar teyit)",
         p._algo_stop_kilit == LONG)
 p._algograf(100.30, "5m", "AL", None, 100.40)
-kontrol("7.4 sinyal hala AL iken yeniden giris yok", p.position is None)
+kontrol("7.4 sinyal hala AL, ayni bar -> yeniden giris yok",
+        p.position is None)
 p._algograf(100.30, "5m", "NÖTR")
 p._algograf(100.30, "5m", "AL")
 kontrol("7.5 taze AL -> yeniden giris (ana para x kaldiraç)",
@@ -309,6 +313,32 @@ p._algograf(100.25, "5m", "AL", None, 100.30)
 kontrol("7.7 immediate: banka sonrasi aninda yeniden acilir",
         p.position is not None and p.position.side == LONG
         and len(p.trades) == 1)
+
+# "wait1" (varsayilan): banka sonrasi 1 bar bekle; sinyal ayni ise DEVAM.
+p = trader("takipci")
+p.algo_bank_usd = 10.0
+p.min_hold_bars = 0
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+p._algograf(100.25, "5m", "AL", None, 100.30, None, mumlar())
+kontrol("7.8 wait1: banka sonrasi ayni bar giris yok", p.position is None)
+p._bars_held += 1
+p._algograf(100.30, "5m", "AL", None, None, None, mumlar())
+kontrol("7.9 1 bar sonra sinyal ayni -> LONG devam eder",
+        p.position is not None and p.position.side == LONG
+        and len(p.trades) == 1)
+kontrol("7.10 devam girisinde taze stop (100,30 - 0,7021)",
+        abs(p.position.stop_price - 99.5979) < 1e-4)
+
+# Eski "wait": sinyal degismedikce kac bar gecerse gecsin girmez.
+p = trader("takipci")
+p.takipci_bank_reentry = "wait"
+p.algo_bank_usd = 10.0
+p.min_hold_bars = 0
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+p._algograf(100.25, "5m", "AL", None, 100.30, None, mumlar())
+p._bars_held += 5
+p._algograf(100.30, "5m", "AL", None, None, None, mumlar())
+kontrol("7.11 wait: sinyal degismedikce giris yok", p.position is None)
 
 # ==================================================================
 print("8) Kural kapanisi ve Min. bekleme")
@@ -338,15 +368,15 @@ p = trader("takipci")
 p.algo_bank_usd = 0.0
 p.min_hold_bars = 0
 p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
-kontrol("9.1 giriste stop kuruldu (ATR%0,4 x 0,75 = 0,30)",
+kontrol("9.1 giriste stop kuruldu (ATR%0,4 x 1,75 = 0,70)",
         p.position is not None
-        and abs(p.position.stop_price - 99.7) < 1e-6)
-kontrol("9.2 stop LIMIT: pozisyon 99,6'da kapanir",
-        p._algograf(99.6, "5m", "AL", 99.6, 100.0, None, mumlar())
+        and abs(p.position.stop_price - 99.3) < 1e-6)
+kontrol("9.2 stop LIMIT: pozisyon 99,2'de kapanir",
+        p._algograf(99.2, "5m", "AL", 99.2, 100.0, None, mumlar())
         is not None and p.position is None and len(p.trades) == 1)
 t = p.trades[0]
 kontrol("9.3 stop cikisi MAKER komisyonlu",
-        abs(t.fee_close - 99.6 * t.qty * p.maker_rate) < 1e-6)
+        abs(t.fee_close - 99.2 * t.qty * p.maker_rate) < 1e-6)
 kontrol("9.4 stop sonrasi ayni yone kilit",
         p._algo_stop_kilit == LONG)
 p._algograf(99.6, "5m", "AL", None, 100.0, None, mumlar())
@@ -360,10 +390,10 @@ p = trader("takipci")
 p.algo_bank_usd = 0.0
 p.min_hold_bars = 0
 p._algograf(100.0, "5m", "SAT", None, None, None, mumlar())
-kontrol("9.7 SHORT stopu ustte (100,30)",
+kontrol("9.7 SHORT stopu ustte (100,70)",
         p.position is not None
-        and abs(p.position.stop_price - 100.3) < 1e-6)
-p._algograf(100.4, "5m", "SAT", 100.0, 100.4, None, mumlar())
+        and abs(p.position.stop_price - 100.7) < 1e-6)
+p._algograf(100.8, "5m", "SAT", 100.0, 100.8, None, mumlar())
 kontrol("9.8 SHORT stopu tetiklendi", p.position is None)
 
 p = trader("takipci")
@@ -371,6 +401,68 @@ p.takipci_sl_atr = 0.0
 p.min_hold_bars = 0
 p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
 kontrol("9.9 SL_ATR=0 -> stop kapali", p.position.stop_price == 0.0)
+
+# Stop sonrasi 3 bar + 0,75 ATR teyidi ile ayni yonde DEVAM (opsiyonel;
+# varsayilan kapali, bu test acikca acar).
+p = trader("takipci")
+p.algo_bank_usd = 0.0
+p.min_hold_bars = 0
+p.takipci_sl_atr = 0.75
+p.takipci_stop_reentry_bars = 3
+p.takipci_stop_confirm_atr = 0.75
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+p._algograf(99.6, "5m", "AL", 99.6, 100.0, None, mumlar())
+kontrol("9.10 stop sonrasi kilit kuruldu",
+        p.position is None and p._algo_stop_kilit == LONG)
+p._bars_held += 1
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+kontrol("9.11 1 bar sonra giris yok (3 bar beklenir)", p.position is None)
+p._bars_held += 2
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+kontrol("9.12 3 bar doldu ama 0,75 ATR teyidi yok -> giris yok",
+        p.position is None)
+p._algograf(100.4, "5m", "AL", None, None, None, mumlar())
+kontrol("9.13 3 bar + teyit -> LONG devam eder",
+        p.position is not None and p.position.side == LONG)
+kontrol("9.14 devam girisinde taze stop (100,4 - 0,3012)",
+        abs(p.position.stop_price - 100.0988) < 1e-6)
+
+# Teyit kapatilirsa: 3 bar sonra fiyat nerede olursa olsun devam.
+p = trader("takipci")
+p.algo_bank_usd = 0.0
+p.min_hold_bars = 0
+p.takipci_sl_atr = 0.75
+p.takipci_stop_reentry_bars = 3
+p.takipci_stop_confirm_atr = 0.0
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+p._algograf(99.6, "5m", "AL", 99.6, 100.0, None, mumlar())
+p._bars_held += 3
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+kontrol("9.15 teyit kapali -> 3 bar sonra devam", p.position is not None)
+
+# 0 = eski davranis: stop sonrasi sinyal degisene kadar girme.
+p = trader("takipci")
+p.algo_bank_usd = 0.0
+p.min_hold_bars = 0
+p.takipci_sl_atr = 0.75
+p.takipci_stop_reentry_bars = 0
+p._algograf(100.0, "5m", "AL", None, None, None, mumlar())
+p._algograf(99.6, "5m", "AL", 99.6, 100.0, None, mumlar())
+p._bars_held += 10
+p._algograf(100.5, "5m", "AL", None, None, None, mumlar())
+kontrol("9.16 STOP_REENTRY_BARS=0 -> eski kilit (giris yok)",
+        p.position is None)
+
+# Varsayilanlar (2026-12-03 gerçek backtest): stop 1,75 ATR; stop sonrasi
+# yeniden giris kapali; banka sonrasi 1 bar teyitle devam.
+p = trader("takipci")
+kontrol("9.17 varsayilan stop 1,75 ATR",
+        abs(p.takipci_sl_atr - 1.75) < 1e-9)
+kontrol("9.18 varsayilan stop sonrasi yeniden giris KAPALI",
+        p.takipci_stop_reentry_bars == 0)
+kontrol("9.19 varsayilan banka sonrasi 1 bar teyit (wait1)",
+        p.takipci_bank_reentry == "wait1"
+        and p.takipci_bank_wait_bars == 1)
 
 # ==================================================================
 print()

@@ -333,19 +333,48 @@ PAPER_ALGOGRAF_LOSS_USD = 5.0
 PAPER_ALGOGRAF_LOSS_PAUSE_MS = 60000
 PAPER_TAKIPCI_TOUCH = 0.0
 
-# --- TAKİPÇİ flip kaybı düzeltmesi (2026-12-02) -----------------------
+# --- TAKİPÇİ flip kaybı düzeltmesi (2026-12-02/03) ---------------------
 # Ölçüm (15m BTCUSDT, 1000$, 10x, %80, maker):
 #   12-01 canlı gün -26,59$ -> +40,80$;  son 15 gün -579$ -> +120$;
 #   son 60 gün -839$ -> -78$;  en büyük tek kayıp -113$ -> -28$.
 # Sebep: kâr bankası (+10$) sonrası AYNI yönde ANINDA yeniden giriş,
 # taze kesişim beklemeden tam tepe/dipte pozisyon açıyordu.
 #
-# BANK_REENTRY: "wait" = banka sonrası taze AL/SAT (PEMBE tekrar hızlı
-#   bandı kessin) beklenir. "immediate" = eski davranış (anında dönüş).
-PAPER_TAKIPCI_BANK_REENTRY = "wait"
+# 2026-12-03 canlı olay: BTC 58k -> 51k (-%13) tek yönlü düşerken banka
+# pozisyonu kapattı ve "taze sinyal" hiç gelmediği için (SAT 10+ saat
+# kesintisiz sürdü) bir daha girmedi. Aynı hata stop sonrası kilidi için
+# de geçerliydi.
+#
+# 2026-12-03 GERÇEK backtest (uygulamanın kendi PaperTrader.backtest'i,
+# 15m BTCUSDT, banka 10$, 5g/15g/30g ve 4 çeyrek):
+#   * En büyük kazanç stop genişliğinde: 0,75 -> 1,75 ATR.
+#     30 gün -57$ -> +2$; dört çeyreğin DÖRDÜ de pozitif
+#     (+2,5 / +2,9 / +16,0 / +42,6). 1,75 bu aralığın en dengelisi.
+#   * Banka sonrası devam ("wait1") yalnızca son çeyrekte (03-12 çöküşü)
+#     büyük fayda sağlıyor (+112$), eski çeyrekte -25$ getiriyor.
+#     Bu yüzden wait1 AÇIK, ama stop sonrası agresif yeniden giriş
+#     KAPALI: gerçek backtestte 5 gün +16$ -> +4$ (churn).
+#   * Simülatördeki +402/+760 rakamları gerçek kod yolunda doğmadı;
+#     buradaki değerler uygulamanın kendi ölçümüdür.
+#
+# BANK_REENTRY:
+#   "wait1"     = banka sonrası 1 bar bekle; sinyal hâlâ aynıysa DEVAM
+#                 (varsayılan).
+#   "wait"      = sinyal değişene kadar bekle (eski; trendde takılır).
+#   "immediate" = anında dönüş (eski agresif davranış).
+PAPER_TAKIPCI_BANK_REENTRY = "wait1"
+PAPER_TAKIPCI_BANK_WAIT_BARS = 1
 # SL_ATR: girişe kurulan koruyucu stop = ATR × bu kat (0 = kapalı).
-#   0,75 ≈ %0,28-0,30 (bir banka adımı). LIMIT (maker) çıkış sayılır.
-PAPER_TAKIPCI_SL_ATR = 0.75
+#   1,75 ≈ %0,65-0,70; 0,75 çok dardı (normal geri çekilmede stop oluyordu).
+#   LIMIT (maker) çıkış sayılır. Her yeni girişte tazelenir.
+PAPER_TAKIPCI_SL_ATR = 1.75
+# STOP_REENTRY_BARS / STOP_CONFIRM_ATR: stop yedikten sonra aynı yöne
+# yeniden giriş. Varsayılan 0 = eski kilit (sinyal değişene kadar girme).
+#   >0 denenebilir: en az N bar + fiyat stoplanan girişin X ATR ötesinde.
+#   Gerçek backtestte 3 bar & 0,75 ATR churn yarattı (5 gün +16$ -> +4$);
+#   bu yüzden kapalı. Açmak için STOP_REENTRY_BARS>0 ve CONFIRM_ATR>0 ver.
+PAPER_TAKIPCI_STOP_REENTRY_BARS = 0
+PAPER_TAKIPCI_STOP_CONFIRM_ATR = 0.75
 
 # --- Eksik kalan uretim sabitleri (2026-11-29 geri yuklendi) ----------
 # config.py yeniden yazilirken bu degerler dusmustu; paper.py / service.py

@@ -626,21 +626,35 @@ class PaperTrader:
             getattr(config, "PAPER_ALGOGRAF_LOSS_USD", 5.0))
         self.algo_loss_pause_ms = float(
             getattr(config, "PAPER_ALGOGRAF_LOSS_PAUSE_MS", 60_000))
-        # TAKİPÇİ flip kaybı düzeltmesi (2026-12-02):
-        #   * bank_reentry: "wait" -> kâr bankasından sonra taze sinyal
-        #     beklenir ("immediate" = eski anında dönüş davranışı).
+        # TAKİPÇİ flip kaybı düzeltmesi (2026-12-02/03):
+        #   * bank_reentry: "wait1" -> banka sonrası 1 bar bekle, sinyal
+        #     hâlâ aynıysa devam. "wait" = sinyal değişene kadar bekle
+        #     (trendde takılır), "immediate" = eski anında dönüş.
         #   * sl_atr: girişe kurulan LIMIT koruyucu stop (ATR katı;
         #     0 = kapalı). Banka +10$ iken flip kaybı -30…-45$ oluyordu.
         self.takipci_bank_reentry = str(
             getattr(config, "PAPER_TAKIPCI_BANK_REENTRY",
                     "immediate")).strip().lower()
+        self.takipci_bank_wait_bars = int(
+            getattr(config, "PAPER_TAKIPCI_BANK_WAIT_BARS", 1))
         self.takipci_sl_atr = float(
             getattr(config, "PAPER_TAKIPCI_SL_ATR", 0.0))
+        # Stop sonrasi ayni yone yeniden giris (2026-12-03): en az
+        # `stop_reentry_bars` bar bekle + fiyat stoplanan girisimizin
+        # `stop_confirm_atr` ATR otesine gecsin. 0 = eski kilit.
+        self.takipci_stop_reentry_bars = int(
+            getattr(config, "PAPER_TAKIPCI_STOP_REENTRY_BARS", 0))
+        self.takipci_stop_confirm_atr = float(
+            getattr(config, "PAPER_TAKIPCI_STOP_CONFIRM_ATR", 0.0))
         # Zarar freni sonrasi bekleme bitis ani (ms).
         self._algo_loss_pause_until = 0.0
-        # Stop sonrasi ayni yonde yeniden giris kilidi (LONG/SHORT/"").
-        # Kural sifirlanana (AL/SAT disina cikana) kadar surer.
+        # Stop/banka sonrasi ayni yonde yeniden giris kilidi (LONG/SHORT/"").
         self._algo_stop_kilit = ""
+        # Kilidin kuruldugu bar, referans giris fiyati ve kaynagi
+        # ("bank" / "stop"). Suresi dolunca trend teyidiyle acilir.
+        self._algo_kilit_bar = 0
+        self._algo_kilit_giris = 0.0
+        self._algo_kilit_kaynak = ""
         self.tk_bank_rr = float(getattr(config, "PAPER_TK_BANK_RR", 1.8))
         self._tk_kayip_t = 0.0        # son zararli kapanis bar zamani
         self._tk_kayip_yon = 0        # son zararli kapanis yonu (+1/-1)
@@ -776,6 +790,15 @@ class PaperTrader:
             self.takipci_bank_reentry = str(getattr(
                 config, "PAPER_TAKIPCI_BANK_REENTRY",
                 self.takipci_bank_reentry)).strip().lower()
+            self.takipci_bank_wait_bars = int(getattr(
+                config, "PAPER_TAKIPCI_BANK_WAIT_BARS",
+                self.takipci_bank_wait_bars))
+            self.takipci_stop_reentry_bars = int(getattr(
+                config, "PAPER_TAKIPCI_STOP_REENTRY_BARS",
+                self.takipci_stop_reentry_bars))
+            self.takipci_stop_confirm_atr = float(getattr(
+                config, "PAPER_TAKIPCI_STOP_CONFIRM_ATR",
+                self.takipci_stop_confirm_atr))
         if hareketli_yeni.is_mode(self.mode):
             # HAREKETLİ_YENİ ayarları: TAKİPÇİ ile aynı davranış
             # Kâr bankası, zarar freni, Min. bekleme
@@ -923,6 +946,9 @@ class PaperTrader:
             self._tk_seri = 0
             self._tk_seri_t = 0.0
             self._algo_stop_kilit = ""
+            self._algo_kilit_bar = 0
+            self._algo_kilit_giris = 0.0
+            self._algo_kilit_kaynak = ""
             self._algo_loss_pause_until = 0.0
             self._short_hull_al_pending = False
             self._long_hull_sat_pending = False
@@ -2753,6 +2779,54 @@ class PaperTrader:
         d = max(price * float(atr_pct) * self.takipci_sl_atr, price * 0.0015)
         return price - d if side == LONG else price + d
 
+    def _kilit_kur(self, yon: str, kaynak: str, giris: float) -> None:
+        """Ayni yonde yeniden giris kilidini kur (TAKİPÇİ).
+
+        `kaynak`: "bank" (kâr bankası) veya "stop" (koruyucu stop).
+        Kilit, `_kilit_coz` ile süre + trend teyidi dolunca açılır.
+        """
+        self._algo_stop_kilit = yon
+        self._algo_kilit_bar = int(self._bars_held)
+        self._algo_kilit_giris = float(giris or 0.0)
+        self._algo_kilit_kaynak = kaynak
+
+    def _kilit_coz(self, lab: str, price: float,
+                   atr_pct: Optional[float]) -> None:
+        """TAKİPÇİ kilidini süre/teyit dolunca aç (sinyal hâlâ aynıysa).
+
+        * banka kilidi: `takipci_bank_wait_bars` bar sonra devam.
+        * stop kilidi: en az `takipci_stop_reentry_bars` bar + fiyat
+          stoplanan girişin `takipci_stop_confirm_atr` ATR ötesinde.
+        Sinyal değiştiyse kilit zaten yukarıda (çağıran tarafta) düşer.
+        """
+        kilit = self._algo_stop_kilit
+        if not kilit:
+            return
+        ayni = ((kilit == LONG and lab in ("AL", "GÜÇLÜ AL"))
+                or (kilit == SHORT and lab in ("SAT", "GÜÇLÜ SAT")))
+        if not ayni:
+            return
+        if self._algo_kilit_kaynak == "bank":
+            if self.takipci_bank_reentry != "wait1":
+                return                       # "wait": süre sınırı yok
+            n = max(1, self.takipci_bank_wait_bars)
+            hazir = self._bars_held - self._algo_kilit_bar >= n
+        else:
+            if self.takipci_stop_reentry_bars <= 0:
+                return                       # 0 = eski kilit (süresiz)
+            n = max(1, self.takipci_stop_reentry_bars)
+            hazir = self._bars_held - self._algo_kilit_bar >= n
+            if hazir and self.takipci_stop_confirm_atr > 0:
+                need = (self.takipci_stop_confirm_atr * atr_pct * price
+                        if atr_pct else price * 0.0015)
+                if kilit == LONG:
+                    hazir = price >= self._algo_kilit_giris + need
+                else:
+                    hazir = price <= self._algo_kilit_giris - need
+        if hazir:
+            self._algo_stop_kilit = ""
+            self._algo_kilit_kaynak = ""
+
     def _algograf(self, price: float, timeframe: str,
                   signal: Optional[str],
                   bar_low: Optional[float] = None,
@@ -2795,14 +2869,24 @@ class PaperTrader:
         sonrasi AYNI yonde aninda yeniden giris -> tepe/dip donusu"
         kalibindaydi (banka +10$, flip -30…-45$). Iki kural eklendi,
         ikisi de config ile kapatilabilir:
-          * `takipci_bank_reentry="wait"`: banka sonrasi aninda donulmez;
-            PEMBE tekrar hizli bandi kesene (taze AL/SAT) kadar beklenir.
-            `"immediate"` eski davranistir.
+          * `takipci_bank_reentry`: "wait1" (varsayilan) = banka sonrasi
+            1 bar bekle, sinyal hâlâ aynıysa devam; "wait" = sinyal
+            değişene kadar bekle; "immediate" = eski anında dönüş.
           * `takipci_sl_atr>0`: giris/banka-donusu fiyatindan ATR × kat
-            kadar LIMIT (maker) koruyucu stop. Stop yerse ayni yone
-            kural sifirlanana kadar girilmez.
-        Olcum (15m BTCUSDT): 12-01 -26,59$ -> +40,80$; 15 gun -579$ ->
-        +120$; 60 gun -839$ -> -78$; en buyuk tek kayip -113$ -> -28$.
+            kadar LIMIT (maker) koruyucu stop.
+
+        TEK YONLU TREND DUZELTMESI (kullanici bildirimi 2026-12-03):
+        03-12'de BTC 58k -> 51k (-%13) duserken TAKİPÇİ SAT'i 10+ saat
+        kesintisiz sürdü. Banka pozisyonu kapatınca "taze sinyal"
+        gelmedi ve bir daha girmedi. Artık banka kilidi
+        `takipci_bank_wait_bars` (1) bar sonra, sinyal hâlâ aynı yöndeyse
+        otomatik açılır (wait1). Her yeni girişte stop taze ATR ile
+        yeniden kurulur.
+        Stop sonrası agresif yeniden giriş (`stop_reentry_bars`) kodu
+        duruyor ama varsayılan KAPALI: uygulamanın gerçek backtest'inde
+        3 bar & 0,75 ATR churn yarattı (5 gün +16$ -> +4$).
+        Asıl kazanç stop genişliği: 0,75 -> 1,75 ATR (30 gün -57$ -> +2$;
+        dört çeyreğin dördü de pozitif).
 
         Ac/kapa LIMIT (maker) sayilir: sinyal girisleri, kapanislari,
         HULL ters durum kapanisi, zarar freni ve TAKİPÇİ koruyucu stop
@@ -2844,10 +2928,13 @@ class PaperTrader:
                     cikis = (min(p.stop_price, price) if p.side == LONG
                              else max(p.stop_price, price))
                     yon = p.side
+                    giris = p.entry
                     self._close(cikis, f"{ad}: koruyucu stop "
                                 f"({_px(p.stop_price)}, LIMIT)", timeframe,
                                 maker=True)
-                    self._algo_stop_kilit = yon
+                    # Stop sonrasi ayni yon kilidi: süre + trend teyidi
+                    # dolunca `_kilit_coz` açar (2026-12-03).
+                    self._kilit_kur(yon, "stop", giris)
                     return (f"{ad}: koruyucu stop — pozisyon kapandi "
                             f"({_px(p.stop_price)})")
             elif self.algo_sl > 0 and not tk_mode:
@@ -3005,14 +3092,19 @@ class PaperTrader:
                 self._close(fiyat, f"{ad}: kâr bankası "
                             f"({net:+,.2f}$ cüzdana)", timeframe, maker=True)
                 self.banked_profit += max(0.0, net)
-                # TAKİPÇİ (2026-12-02): banka sonrası ANINDA dönüş yerine
-                # taze sinyal bekle. `_algo_stop_kilit` tam bunu yapar:
-                # kural o yönden çıkınca (AL/SAT dışına) kendiliğinden düşer.
-                if tk_mode and self.takipci_bank_reentry == "wait":
-                    self._algo_stop_kilit = yon
+                # TAKİPÇİ (2026-12-02/03): banka sonrası ANINDA dönüş
+                # yerine kısa teyit. "wait1" = 1 bar bekle, sinyal hâlâ
+                # aynıysa `_kilit_coz` devam ettirir. "wait" = sinyal
+                # değişene kadar bekle (trendde takılır).
+                if tk_mode and self.takipci_bank_reentry in ("wait",
+                                                             "wait1"):
+                    self._kilit_kur(yon, "bank", fiyat)
+                    _nasil = ("1 bar teyit sonrası devam" if
+                              self.takipci_bank_reentry == "wait1" else
+                              "taze sinyal bekleniyor (anında dönüş yok)")
                     self._emit("trade",
                                f"{ad}: kâr bankalandı {net:+,.2f}$ · "
-                               "taze sinyal bekleniyor (anında dönüş yok)")
+                               f"{_nasil}")
                     break
                 if notional_once <= 0:
                     break
@@ -3050,6 +3142,11 @@ class PaperTrader:
         if self._algo_stop_kilit == SHORT and lab not in ("SAT",
                                                          "GÜÇLÜ SAT"):
             self._algo_stop_kilit = ""
+        # TAKİPÇİ (2026-12-03): süre + trend teyidi dolunca kilidi aç.
+        # Aksi halde tek yönlü trendde (SAT saatlerce sürer) banka/stop
+        # sonrası pozisyon bir daha açılmıyordu.
+        if tk_mode and self._algo_stop_kilit:
+            self._kilit_coz(lab, price, tk_atr)
 
         if lab in ("AL", "GÜÇLÜ AL"):
             # TAKİPÇİ yalnız-SHORT varyantı LONG açmaz (savunma hattı).
