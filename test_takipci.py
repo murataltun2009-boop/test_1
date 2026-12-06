@@ -26,6 +26,12 @@ Kullanıcı kuralı (5 dk, 4 çizgi — EMA200/SMA200 kullanılmaz):
   * Stop sonrası devam (2026-12-03): `STOP_REENTRY_BARS=3` + fiyat
     stoplanan girişin `STOP_CONFIRM_ATR=0.75` ATR ötesine geçince aynı
     yönde yeniden girer. Varsayılan 0 = KAPALI (gerçek backtest'te churn).
+  * Tepe/dip kırılımı erken çıkışı (2026-12-06): açık pozisyonda PEMBE
+    (HULL9) zirveden/dipten son `REV_LOOKBACK` barın ortalama adımının
+    LONG için 4× / SHORT için 1,5× kadar geri dönüp eğimi 3 bar ters
+    çevirince pozisyon AL-KAPAT / SAT-KAPAT ile erken kapanır. Aynı yöne
+    hemen girilmez (yeni zirve/dip veya dizilim bozulması beklenir).
+    `PAPER_TAKIPCI_REVERSAL_EXIT=False` eski davranışı korur.
   * Tüm aç/kapa LIMIT (maker).
 
 Çalıştırma:
@@ -463,6 +469,75 @@ kontrol("9.18 varsayilan stop sonrasi yeniden giris KAPALI",
 kontrol("9.19 varsayilan banka sonrasi 1 bar teyit (wait1)",
         p.takipci_bank_reentry == "wait1"
         and p.takipci_bank_wait_bars == 1)
+
+# ==================================================================
+print("10) Tepe/dip kirilimi erken cikisi (2026-12-06)")
+# LONG: PEMBE uc cizginin ustunde yukselip zirve yapar, sonra hala
+# hizli cizgilerin USTUNDE iken geri doner. Normal long_exit (PEMBE
+# hizli cizgi ciftinin altina iner) HENUZ yokken erken AL-KAPAT gelmeli.
+LONG_YUK = [(100.0, 99.0, 100.5 + 0.5 * i, 100.0) for i in range(8)]
+LONG_DUS = [(100.0, 99.0, 104.0 - 0.2 * j, 100.0) for j in range(1, 13)]
+LONG_ROWS = LONG_YUK + LONG_DUS
+seri = takipci.series(ma(LONG_ROWS))
+kontrol("10.1 LONG tepede erken kapanis (AL-KAPAT)",
+        "AL-KAPAT" in seri)
+if "AL-KAPAT" in seri:
+    _i = seri.index("AL-KAPAT")
+    kontrol("10.2 erken kapanis normal SAT'tan ONCE",
+            "SAT" not in seri[:_i] and seri[_i] == "AL-KAPAT")
+    kontrol("10.3 kirilim sonrasi ayni yone aninda giris yok",
+            all(x != "AL" for x in seri[_i + 1:_i + 3]))
+else:
+    kontrol("10.2 erken kapanis normal SAT'tan ONCE", False)
+    kontrol("10.3 kirilim sonrasi ayni yone aninda giris yok", False)
+# Yeni zirve (PEMBE eski tepeden yukari) kilidi acar -> LONG yeniden.
+LONG_YENI = LONG_ROWS + [(100.0, 99.0, 104.2, 100.0),
+                         (100.0, 99.0, 104.6, 100.0)]
+seri_yeni = takipci.series(ma(LONG_YENI))
+kontrol("10.4 yeni zirve -> kilit acilir, LONG yeniden girer",
+        seri_yeni[-1] == "AL")
+
+# SHORT: PEMBE hizli cizgilerin ALTINDA dibe iner, sonra hala onlarin
+# altinda iken doner; normal short_exit yokken erken SAT-KAPAT gelmeli.
+SHORT_DUS = [(100.0, 101.0, 99.5 - 0.5 * i, 100.0) for i in range(8)]
+SHORT_YUK = [(100.0, 101.0, 96.0 + 0.2 * j, 100.0) for j in range(1, 13)]
+SHORT_ROWS = SHORT_DUS + SHORT_YUK
+seri = takipci.series(ma(SHORT_ROWS))
+kontrol("10.5 SHORT dipte erken kapanis (SAT-KAPAT)",
+        "SAT-KAPAT" in seri)
+if "SAT-KAPAT" in seri:
+    _i = seri.index("SAT-KAPAT")
+    kontrol("10.6 erken kapanis normal AL'dan ONCE",
+            "AL" not in seri[:_i] and seri[_i] == "SAT-KAPAT")
+else:
+    kontrol("10.6 erken kapanis normal AL'dan ONCE", False)
+
+# Varyantlar: yalniz-LONG tepede AL-KAPAT, yalniz-SHORT dipte SAT-KAPAT.
+kontrol("10.7 takipci_long tepede AL-KAPAT",
+        "AL-KAPAT" in takipci.series(ma(LONG_ROWS), side=1))
+kontrol("10.8 takipci_short dipte SAT-KAPAT",
+        "SAT-KAPAT" in takipci.series(ma(SHORT_ROWS), side=-1))
+
+# Ozellik kapatilinca eski davranis birebir korunur (erken kapanis yok).
+kontrol("10.9 reversal=False -> erken kapanis yok",
+        "AL-KAPAT" not in takipci.series(ma(LONG_ROWS), reversal=False)
+        and "SAT-KAPAT" not in takipci.series(ma(SHORT_ROWS),
+                                               reversal=False))
+
+# Varsayilanlar: acik, LONG 4x / SHORT 1,5x ortalama PEMBE adimi, 3 bar.
+kontrol("10.10 varsayilan erken cikis acik",
+        bool(getattr(takipci.config, "PAPER_TAKIPCI_REVERSAL_EXIT", False)))
+kontrol("10.11 varsayilan LONG geri cekilme 4,0 x ortalama adim",
+        abs(float(getattr(takipci.config,
+                          "PAPER_TAKIPCI_REV_GIVEBACK_LONG", 0.0)) - 4.0)
+        < 1e-9)
+kontrol("10.12 varsayilan SHORT geri cekilme 1,5 x ortalama adim",
+        abs(float(getattr(takipci.config,
+                          "PAPER_TAKIPCI_REV_GIVEBACK_SHORT", 0.0)) - 1.5)
+        < 1e-9)
+kontrol("10.13 varsayilan egim teyidi 3 bar",
+        int(getattr(takipci.config,
+                    "PAPER_TAKIPCI_REV_SLOPE_BARS", 0)) == 3)
 
 # ==================================================================
 print()

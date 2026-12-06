@@ -35,6 +35,22 @@ GEÇİŞ (kullanıcı kuralı)
 
 Kural serisi NEDENSELDİR: i. bar yalnızca 0..i barlarına bakar.
 
+TEPE/DİP KIRILIMI ERKEN ÇIKIŞI (2026-12-06)
+  * Normal kural PEMBE iki hızlı çizgiyi kesene kadar beklediği için
+    tepe/dip dönüşünde kârın büyük kısmı geri veriliyordu (kullanıcı
+    15m grafik bildirimi: LONG tepede, SHORT dipte dönüyor).
+  * Açık pozisyonda PEMBE'nin zirvesi/dibi izlenir. PEMBE son
+    `REV_LOOKBACK` bardaki ortalama adımının LONG için
+    `REV_GIVEBACK_LONG`, SHORT için `REV_GIVEBACK_SHORT` katı kadar
+    zirveden geri döner / dipten yükselir VE eğimi son `REV_SLOPE_BARS`
+    barda ters yöndeyse pozisyon AL-KAPAT / SAT-KAPAT ile kapatılır.
+    Böylece dönüş geometrisi (zirve/dip + eğim) kullanılır; normal
+    kesişim beklenmez.
+  * Erken çıkıştan sonra aynı yöne hemen girilmez: PEMBE eski zirveyi
+    aşar (LONG) / eski dibin altına iner (SHORT) veya dizilim bozulursa
+    kilit açılır. Ters yön yalnız normal kesişim onayıyla açılır.
+  * `PAPER_TAKIPCI_REVERSAL_EXIT=False` eski davranışı birebir korur.
+
 ÜÇ VARYANT (ALGO-GRAF ile aynı desen):
     takipci       : iki yön — LONG ve SHORT birlikte (sırayla)
     takipci_long  : yalnız LONG
@@ -179,8 +195,31 @@ def target_at(t: float, mavi: float, pembe: float, yesil: float,
     return hedef
 
 
+def _rev_params() -> tuple[bool, int, float, float, int]:
+    """Tepe/dip kırılımı erken çıkış parametreleri (config).
+
+    Dönüş: (açık, lookback, long_giveback, short_giveback, slope_bars).
+    LONG/SHORT eşikleri ayrıdır: yükseliş trendinin sığ geri çekilmeleri
+    erken çıkışı tetiklemesin diye LONG eşiği daha geniştir.
+    """
+    try:
+        on = bool(getattr(config, "PAPER_TAKIPCI_REVERSAL_EXIT", True))
+        look = max(3, int(getattr(config, "PAPER_TAKIPCI_REV_LOOKBACK", 20)))
+        taban = max(0.0, float(getattr(config,
+                                       "PAPER_TAKIPCI_REV_GIVEBACK", 1.0)))
+        give_l = max(0.0, float(getattr(
+            config, "PAPER_TAKIPCI_REV_GIVEBACK_LONG", taban)))
+        give_s = max(0.0, float(getattr(
+            config, "PAPER_TAKIPCI_REV_GIVEBACK_SHORT", taban)))
+        slope = max(1, int(getattr(config, "PAPER_TAKIPCI_REV_SLOPE_BARS", 3)))
+    except (TypeError, ValueError):
+        return True, 20, 4.0, 1.5, 3
+    return on, look, give_l, give_s, slope
+
+
 def series(ma_series: dict, *, side: Optional[int] = None,
-           touch: Optional[float] = None) -> list[str]:
+           touch: Optional[float] = None,
+           reversal: Optional[bool] = None) -> list[str]:
     """Bar başına TAKİPÇİ kararı (pozisyona duyarlı).
 
     `ma_series`: analysis.TimeframeAnalysis.ma_series (ema20/ema50/hma/vwma
@@ -189,6 +228,9 @@ def series(ma_series: dict, *, side: Optional[int] = None,
     `side`: +1 yalnız LONG, -1 yalnız SHORT, None iki yön. `paper.py` ve
     `service.py` AYNI fonksiyonu çağırır; canlı, geriye dönük test ve grafik
     yıldızları birebir aynı kararı gösterir.
+
+    `reversal`: tepe/dip kırılımı erken çıkışını zorla aç/kapa (None =
+    config `PAPER_TAKIPCI_REVERSAL_EXIT`).
 
     Seri NEDENSELDİR: i. bar yalnızca 0..i barlarına bakar.
     """
@@ -202,8 +244,16 @@ def series(ma_series: dict, *, side: Optional[int] = None,
     eps_oran = touch_ratio() if touch is None else max(0.0, float(touch))
     yon = 0 if side is None else (1 if int(side) > 0 else -1)
 
+    rev_on, rev_look, rev_give_l, rev_give_s, rev_slope = _rev_params()
+    if reversal is not None:
+        rev_on = bool(reversal) and rev_on
+
     out: list[str] = []
     state = 0              # +1 LONG, -1 SHORT, 0 düz
+    peak: Optional[float] = None      # LONG'da PEMBE zirvesi
+    trough: Optional[float] = None    # SHORT'ta PEMBE dibi
+    block = 0              # erken çıkış sonrası aynı yön kilidi (+1/-1)
+    rev_extreme = 0.0      # kilidin açılması için aşılması gereken zirve/dip
 
     for i in range(n):
         t = float(t_a[i])
@@ -215,8 +265,71 @@ def series(ma_series: dict, *, side: Optional[int] = None,
             out.append("NÖTR")
             continue
         eps = abs(t) * eps_oran
-        hedef = target_at(t, mavi, pembe, yesil, eps,
-                          side=(yon if yon != 0 else None), state=state)
+        c = conditions(t, mavi, pembe, yesil, eps)
+
+        # ---- TEPE/DİP KIRILIMI (erken çıkış) ---------------------------
+        # PEMBE zirveden/dipten anlamlı geri dönüp eğimi ters çevirince
+        # pozisyon kapatılır; normal kesişim beklenmez. Kilit, aynı yöne
+        # hemen yeniden girmeyi engeller (trend yapısı bozulana veya yeni
+        # zirve/dip gelene kadar).
+        if rev_on and state != 0:
+            if state > 0:
+                peak = pembe if peak is None else max(peak, pembe)
+            else:
+                trough = pembe if trough is None else min(trough, pembe)
+            lo = max(1, i - rev_look + 1)
+            adimlar = []
+            for j in range(lo, i + 1):
+                a, b = float(p_a[j]), float(p_a[j - 1])
+                if math.isfinite(a) and math.isfinite(b):
+                    adimlar.append(abs(a - b))
+            scale = (sum(adimlar) / len(adimlar)) if adimlar else 0.0
+            rev = 0
+            if scale > 0:
+                if state > 0 and peak is not None:
+                    giveback = peak - pembe
+                    falling = (i >= rev_slope
+                               and pembe < float(p_a[i - rev_slope]))
+                    if giveback >= rev_give_l * scale and falling:
+                        rev = 1
+                elif state < 0 and trough is not None:
+                    rebound = pembe - trough
+                    rising = (i >= rev_slope
+                              and pembe > float(p_a[i - rev_slope]))
+                    if rebound >= rev_give_s * scale and rising:
+                        rev = -1
+            if rev:
+                out.append("AL-KAPAT" if rev > 0 else "SAT-KAPAT")
+                block = rev
+                rev_extreme = peak if rev > 0 else trough
+                state = 0
+                peak = None
+                trough = None
+                continue
+
+        # Kilidi aç: yeni zirve/dip (trend devam etti) veya yapı bozuldu
+        # (PEMBE artık giriş koşulunu sağlamıyor) -> taze sinyale izin ver.
+        if block > 0 and (pembe > rev_extreme or not c["long_entry"]):
+            block = 0
+        elif block < 0 and (pembe < rev_extreme or not c["short_entry"]):
+            block = 0
+
+        # Normal yön kararı (bloklu yöne giriş yok).
+        if state > 0:
+            hedef = -1 if c["long_exit"] else 1
+        elif state < 0:
+            hedef = 1 if c["short_exit"] else -1
+        else:
+            if c["long_entry"] and block != 1:
+                hedef = 1
+            elif c["short_entry"] and block != -1:
+                hedef = -1
+            else:
+                hedef = 0
+
+        if side is not None:
+            if hedef != yon:
+                hedef = 0
 
         if hedef == state:
             # Yön değişmedi: mevcut kararı sürdür.
@@ -230,6 +343,9 @@ def series(ma_series: dict, *, side: Optional[int] = None,
             out.append("SAT")
         else:
             out.append("AL-KAPAT" if state > 0 else "SAT-KAPAT")
+        if hedef != state:
+            peak = None
+            trough = None
         state = hedef
 
     return out

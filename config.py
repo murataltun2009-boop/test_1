@@ -376,6 +376,33 @@ PAPER_TAKIPCI_SL_ATR = 1.75
 PAPER_TAKIPCI_STOP_REENTRY_BARS = 0
 PAPER_TAKIPCI_STOP_CONFIRM_ATR = 0.75
 
+# --- TAKİPÇİ tepe/dip kırılımı erken çıkış (2026-12-06) -----------------
+# Kural PEMBE (HULL9) tam kesene kadar beklediği için tepe/dip dönüşünde
+# kâr büyük ölçüde geri veriliyordu (kullanıcı 15m grafik bildirimi:
+# LONG tepede, SHORT dipte dönüyor ama pozisyon kazanç sıfırlanınca
+# kapanıyor). Artık PEMBE'nin zirveden/dipten geri dönüşü (giveback) ve
+# eğimi izlenir; kırılım noktasında pozisyon KAPATILIR (ters yön normal
+# kesişim onayına kadar açılmaz).
+#   REVERSAL_EXIT : özellik aç/kapa (True = etkin).
+#   REV_LOOKBACK  : ortalama PEMBE adımı (volatilite ölçeği) penceresi.
+#   REV_GIVEBACK  : zirveden geri çekilme eşiği = ortalama adım × kat
+#                   (LONG/SHORT için ortak taban/geri dönüş değeri).
+#   REV_GIVEBACK_LONG  : LONG tepesinde gereken geri çekilme katı.
+#   REV_GIVEBACK_SHORT : SHORT dibinde gereken yükseliş katı.
+#   REV_SLOPE_BARS: eğim teyidi (son N barda düşüş/yükseliş).
+# Yükseliş trendleri sığ geri çekilmelerle ilerler (erken çıkış kârı
+# kaçırır) -> LONG eşiği daha geniş; düşüşler hızlı ve dik sıçrar ->
+# SHORT eşiği daha dar. Gerçek 15m BTC backtest'i bu asimetriyi
+# doğruladı: iki yön 30g -1,6$ -> +35,6$ (15g +18,9$ -> +37,3$),
+# long-only 60g -67,6$ -> -61,3$, short-only dört çeyrek pozitif
+# (min çeyrek -2,0$ -> +71,5$).
+PAPER_TAKIPCI_REVERSAL_EXIT = True
+PAPER_TAKIPCI_REV_LOOKBACK = 20
+PAPER_TAKIPCI_REV_GIVEBACK = 1.0
+PAPER_TAKIPCI_REV_GIVEBACK_LONG = 4.0
+PAPER_TAKIPCI_REV_GIVEBACK_SHORT = 1.5
+PAPER_TAKIPCI_REV_SLOPE_BARS = 3
+
 # --- Eksik kalan uretim sabitleri (2026-11-29 geri yuklendi) ----------
 # config.py yeniden yazilirken bu degerler dusmustu; paper.py / service.py
 # bunlari DOGRUDAN okudugu icin eksikken canli akis ve testler hata veriyordu.
